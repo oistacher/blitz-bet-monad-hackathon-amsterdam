@@ -1,9 +1,12 @@
-# Gambit
+# BlitzBet
 
-A live chess prediction market. The left half of the screen is a game; the
-right half is three markets priced continuously on it.
+A live chess prediction market on Monad. The lobby is a wall of live lichess
+games and bundled replays, each card quoting a winner market; open one and
+the board sits between two rails of per-player markets, all repriced on
+every move. Connect a wallet and every fill is mirrored to a parimutuel
+vault on Monad testnet — created, resolved and claimed from the browser.
 
-![Gambit](docs/screenshot.png)
+![BlitzBet — a live game](docs/screenshot.png)
 
 ## The markets
 
@@ -15,11 +18,13 @@ right half is three markets priced continuously on it.
 | **Piece** (per player) | ♙ ♘ ♗ ♖ ♕ ♔ | Policy mass grouped by moving piece |
 | **Next check** | 1–2 / 3–5 / 6–10 / 11+ plies | Monte-Carlo rollout to the next check or mate |
 
-The **Piece** market has a toggle for whose move you are betting on. When you
-pick the player who is *not* to move, the market reprices two plies out —
-every reply the side to move might play, weighted by how likely it is, mixed
-into one distribution. The card says so, because that market is genuinely
-wider than the one-ply market beside it.
+Both players' books are quoted on every tick. The player not on turn is
+priced through the opponent's reply — two plies out, every reply the side to
+move might play weighted by how likely it is, mixed into one distribution —
+and that rail wears a `2-PLY` badge, because it is genuinely wider than the
+one-ply book across the board.
+
+![The lobby](docs/lobby.png)
 
 ## How the prices are made
 
