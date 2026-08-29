@@ -16,6 +16,8 @@ export interface HeaderProps {
   onHome: () => void
   search?: { value: string; onChange: (v: string) => void }
   categories?: { items: Category[]; active: string; onSelect: (id: string) => void }
+  /** The on-chain corner: connect button, wallet identity, claims. */
+  chain?: ReactNode
   children?: ReactNode
 }
 
@@ -28,7 +30,7 @@ export interface HeaderProps {
  * nothing left to browse, so the bar collapses to one row and the space goes
  * back to the board.
  */
-export function Header({ portfolio, stake, onHome, search, categories, children }: HeaderProps) {
+export function Header({ portfolio, stake, onHome, search, categories, chain, children }: HeaderProps) {
   return (
     <header className="topbar">
       <div className="topbar__row">
@@ -67,6 +69,7 @@ export function Header({ portfolio, stake, onHome, search, categories, children 
 
         <div className="topbar__state">
           {search && children}
+          {chain}
           <span className="wallet">
             <span className="wallet__label">balance</span>
             <span className="wallet__value">${(portfolio.cash / 100).toFixed(2)}</span>

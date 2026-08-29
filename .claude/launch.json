@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "blitzbet",
+      "runtimeExecutable": "sh",
+      "runtimeArgs": ["-c", "npm install --no-audit --no-fund && npm run build && npm start"],
+      "port": 8787
+    }
+  ]
+}

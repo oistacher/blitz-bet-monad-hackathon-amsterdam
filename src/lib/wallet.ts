@@ -1,8 +1,6 @@
 import { useEffect, useState } from 'react'
 import { type Abi, createPublicClient, createWalletClient, custom, http, keccak256, stringToBytes } from 'viem'
 import { monadTestnet } from 'viem/chains'
-import type { ChainTradeRequest } from './chain'
-import { prepareMarket } from './chain'
 import type { Claim } from './settlement'
 
 /**
@@ -38,13 +36,44 @@ export const BETTING_WINDOW_S = 60
 const MASK64 = (1n << 64n) - 1n
 
 /* ------------------------------------------------------------------ */
-/* market id derivation — must match server/onchain.js exactly         */
+/* market id derivation                                                */
 /* ------------------------------------------------------------------ */
 
+/**
+ * Canonical key of the binary market a claim belongs to. Capture and blunder
+ * drop their `want`: "does White capture?" is one market, and a bet on "no"
+ * is a NO stake in that market's pool, not a market of its own — that is what
+ * puts the yes-money and the no-money in the same pot.
+ */
 export function claimKeyOf(claim: Claim): string {
-  if (claim.kind === 'capture') return `capture:${claim.want ? 'yes' : 'no'}`
-  if (claim.kind === 'piece') return `piece:${claim.color}:${claim.want}`
-  return `horizon:${claim.from}:${claim.to === null ? 'inf' : claim.to}`
+  switch (claim.kind) {
+    case 'capture':
+      return `capture:${claim.color}`
+    case 'blunder':
+      return `blunder:${claim.color}`
+    case 'piece':
+      return `piece:${claim.color}:${claim.want}`
+    case 'horizon':
+      return `horizon:${claim.from}:${claim.to === null ? 'inf' : claim.to}`
+    case 'winner':
+      return `winner:${claim.want}`
+  }
+}
+
+/**
+ * Which side of that market a position takes. A buy of a `want: false`
+ * outcome backs the complement, and a sell backs the complement of whatever
+ * the outcome backs.
+ */
+export function outcomeForClaim(claim: Claim, side: 'buy' | 'sell'): number {
+  const backs = claim.kind === 'capture' || claim.kind === 'blunder' ? claim.want : true
+  const yes = side === 'buy' ? backs : !backs
+  return yes ? OUTCOME_YES : OUTCOME_NO
+}
+
+/** Truth of the canonical claim, recovered from the settled position's own result. */
+export function canonicalWon(claim: Claim, side: 'buy' | 'sell', won: boolean): boolean {
+  return outcomeForClaim(claim, side) === OUTCOME_YES ? won : !won
 }
 
 /** Decimal uint256 id, masked to 64 bits like the server derives it. */
@@ -258,48 +287,6 @@ const WALLET_ABI = [
   { type: 'error', name: 'InvalidOutcome', inputs: [] },
 ] as const satisfies Abi
 
-export interface StakeRequest {
-  marketId: string
-  /** Vault address, as reported by /api/onchain/prepare in live mode. */
-  marketAddress: string | null
-  outcome: number
-  stakeWei: bigint
-}
-
-/** Ask the wallet to sign placeBet against the vault the server points at. */
-export async function placeStakeOnchain(req: StakeRequest): Promise<string> {
-  if (!req.marketAddress) throw new Error('market address unknown — cannot place wallet stake')
-  const client = walletClient()
-  return await client.writeContract({
-    address: req.marketAddress as `0x${string}`,
-    abi: WALLET_ABI,
-    functionName: 'placeBet',
-    args: [BigInt(req.marketId), req.outcome],
-    value: req.stakeWei,
-  })
-}
-
-/**
- * Wallet-side pull payment. Reverts here are usually a market the server
- * already collected or that pays nothing — both are success for the user.
- */
-export async function claimViaWallet(marketAddress: string, marketId: string): Promise<string | null> {
-  const client = walletClient()
-  try {
-    return await client.writeContract({
-      address: marketAddress as `0x${string}`,
-      abi: WALLET_ABI,
-      functionName: 'claimReward',
-      args: [BigInt(marketId)],
-    })
-  } catch (err) {
-    if (/NothingToClaim|AlreadyClaimed/i.test(String((err as { message?: string } | null)?.message ?? err))) {
-      return null
-    }
-    throw err
-  }
-}
-
 /* ------------------------------------------------------------------ */
 /* browser oracle — create / resolve / cancel, all signed by the wallet */
 /* ------------------------------------------------------------------ */
@@ -485,28 +472,23 @@ export function useWallet(): WalletState {
 }
 
 /* ------------------------------------------------------------------ */
-/* claim mirror for the wallet path                                    */
+/* fill mirror for the wallet path                                     */
 /* ------------------------------------------------------------------ */
 
-// Kept here so App's trade path stays a one-liner: prepare first (the oracle
-// guarantees the market exists before we spend wallet wei on it), then stake.
-export async function placeViaWallet(req: ChainTradeRequest, outcome: number, stakeWei: bigint): Promise<string | null> {
-  const prep = await prepareMarket({ gameId: req.gameId, claim: req.claim, openedAtPly: req.openedAtPly })
-  if (!prep?.ok) throw new Error(`prepare rejected: ${prep ? 'not ok' : 'api unreachable'}`)
-  return await placeStakeOnchain({
-    marketId: prep.marketId,
-    marketAddress: prep.marketAddress,
-    outcome,
-    stakeWei,
-  })
+/** Everything the chain needs to know about one paper fill. */
+export interface MirrorFill {
+  gameId: string
+  openedAtPly: number
+  claim: Claim
+  side: 'buy' | 'sell'
 }
 
 /**
  * Serverless wallet fill: the browser is the oracle, so it creates the market
- * itself (no /prepare round-trip) before signing placeBet with the wallet's own
- * stake. The market id is derived exactly like the server derives it.
+ * itself before signing placeBet with the wallet's own stake. The first fill
+ * on a fresh market signs two transactions (createMarket, then placeBet).
  */
-export async function placeViaWalletOracle(req: ChainTradeRequest, outcome: number, stakeWei: bigint): Promise<string | null> {
+export async function placeViaWalletOracle(req: MirrorFill, stakeWei: bigint): Promise<string | null> {
   const marketId = deriveMarketId(req.gameId, req.openedAtPly, req.claim)
-  return await placeBetWithCreate(marketId, outcome, stakeWei)
+  return await placeBetWithCreate(marketId, outcomeForClaim(req.claim, req.side), stakeWei)
 }

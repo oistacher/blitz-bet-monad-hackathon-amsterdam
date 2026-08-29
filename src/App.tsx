@@ -19,6 +19,16 @@ import { emptyPortfolio, sharesForStake, trade, type Portfolio } from './lib/por
 import { settleAll, voidOpen, type Claim, type Settled } from './lib/settlement'
 import type { Book } from './lib/book'
 import type { Outcome } from './lib/markets'
+import { WalletPill, type ClaimableMarket } from './components/WalletPill'
+import {
+  STAKE_WEI,
+  canonicalWon,
+  deriveMarketId,
+  enqueueCancel,
+  enqueueResolve,
+  placeViaWalletOracle,
+  useWallet,
+} from './lib/wallet'
 
 const DEFAULT_STAKE = 10_00 // cents on every click, until the bar says otherwise
 
@@ -61,6 +71,34 @@ export function App() {
   const [query, setQuery] = useState('')
   const [sport, setSport] = useState('chess')
   const [stake, setStake] = useState(DEFAULT_STAKE)
+
+  // The chain is a fire-and-forget mirror of the paper book: with a wallet
+  // connected every fill also stakes real testnet wei on the same claim, every
+  // settlement resolves that market, and winners queue up here to be claimed.
+  // No wallet means paper only; a failed transaction never blocks a trade.
+  const wallet = useWallet()
+  const walletRef = useRef(wallet)
+  walletRef.current = wallet
+  const [claimable, setClaimable] = useState<ClaimableMarket[]>([])
+
+  const onSettledChain = useCallback((closed: Settled[]) => {
+    if (!walletRef.current.account) return
+    const won: ClaimableMarket[] = []
+    for (const s of closed) {
+      const p = s.position
+      const marketId = deriveMarketId(p.gameId, p.openedAtPly, p.claim)
+      if (s.voided) {
+        // The board never answered, so the vault refunds instead of resolving.
+        enqueueCancel(marketId)
+        continue
+      }
+      enqueueResolve(marketId, canonicalWon(p.claim, p.side, s.won))
+      if (s.won) won.push({ marketId, label: p.label })
+    }
+    if (won.length > 0) {
+      setClaimable((c) => [...won.filter((n) => !c.some((x) => x.marketId === n.marketId)), ...c])
+    }
+  }, [])
 
   const target = parseGamePath(route.path)
 
@@ -108,6 +146,12 @@ export function App() {
           : `${req.side === 'buy' ? 'Bought' : 'Sold'} ${result.filled} × ${req.outcome.label}` +
             ` @ ${result.avgPrice.toFixed(1)}¢ — $${((result.filled * result.avgPrice) / 100).toFixed(2)}`,
       )
+      if (!result.rejected && result.filled > 0 && walletRef.current.account) {
+        void placeViaWalletOracle(
+          { gameId: req.gameId, openedAtPly: req.ply, claim, side: req.side },
+          STAKE_WEI,
+        ).catch((err) => console.warn(`[chain] mirror fill: ${String((err as { message?: string } | null)?.message ?? err)}`))
+      }
     },
     [portfolio, stake],
   )
@@ -135,6 +179,12 @@ export function App() {
         onHome={() => route.go('/')}
         search={target ? undefined : { value: query, onChange: setQuery }}
         categories={target ? undefined : { items: categories, active: sport, onSelect: setSport }}
+        chain={
+          <WalletPill
+            claimable={claimable}
+            onClaimed={(id) => setClaimable((c) => c.filter((m) => m.marketId !== id))}
+          />
+        }
       >
         {target && (
           <button
@@ -160,6 +210,7 @@ export function App() {
           setToast={setToast}
           settled={settled}
           setSettled={setSettled}
+          onSettledChain={onSettledChain}
           onHome={() => route.go('/')}
         />
       ) : sport === 'chess' ? (
@@ -251,6 +302,8 @@ interface GameViewProps {
   setToast: (t: string | null) => void
   settled: Settled[]
   setSettled: React.Dispatch<React.SetStateAction<Settled[]>>
+  /** Mirror a round of settlements onto the chain (resolve wins, cancel voids). */
+  onSettledChain: (closed: Settled[]) => void
   onHome: () => void
 }
 
@@ -264,6 +317,7 @@ function GameView({
   setToast,
   settled,
   setSettled,
+  onSettledChain,
   onHome,
 }: GameViewProps) {
   const [hovered, setHovered] = useState<string[] | null>(null)
@@ -334,6 +388,7 @@ function GameView({
     if (closed.length === 0) return
     setPortfolio(swept.portfolio)
     setSettled((s) => [...closed, ...s].slice(0, 40))
+    onSettledChain(closed)
     const net = closed.reduce((x, r) => x + r.pnl, 0)
     setToast(`Settled ${closed.length} — ${net >= 0 ? '+' : '−'}${Math.abs(net / 100).toFixed(2)}`)
   }, [
@@ -346,6 +401,7 @@ function GameView({
     portfolio,
     setPortfolio,
     setSettled,
+    onSettledChain,
     setToast,
   ])
 
