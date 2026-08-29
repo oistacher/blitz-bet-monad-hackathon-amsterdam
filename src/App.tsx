@@ -5,7 +5,6 @@ import { Header } from './components/Header'
 import { Lobby, type LobbyBet } from './components/Lobby'
 import { Market } from './components/Market'
 import { PieceGlyph } from './components/Pieces'
-import { Positions } from './components/Positions'
 import { Result } from './components/Result'
 import { formatClock, useTickingClock } from './hooks/useClock'
 import { useGameStream, type GameState } from './hooks/useGameStream'
@@ -67,9 +66,7 @@ export function App() {
   const lobby = useLobby()
   const [portfolio, setPortfolio] = useState<Portfolio>(emptyPortfolio)
   const [orientation, setOrientation] = useState<'w' | 'b'>('w')
-  // The receipt strings still flow (GameView reports fills and settles here),
-  // but nothing renders them any more — the pop-up covered the markets.
-  const [, setToast] = useState<string | null>(null)
+  const [toast, setToast] = useState<string | null>(null)
   const [settled, setSettled] = useState<Settled[]>([])
   const [query, setQuery] = useState('')
   const [stake, setStake] = useState(DEFAULT_STAKE)
@@ -211,6 +208,12 @@ export function App() {
           onOpen={(source, id) => route.go(`/game/${source}/${id}`)}
           onBet={onLobbyBet}
         />
+      )}
+
+      {toast && (
+        <button type="button" className="toast" onClick={() => setToast(null)}>
+          {toast}
+        </button>
       )}
     </div>
   )
@@ -491,13 +494,6 @@ function GameView({
 
         {rail('b', pricing.black)}
       </main>
-
-      <Positions
-        portfolio={portfolio}
-        pricing={pricing}
-        settled={settled.slice(0, 8)}
-        ply={game.ply}
-      />
     </>
   )
 }

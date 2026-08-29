@@ -92,16 +92,7 @@ html, body, #root { height: 100%; }
 
 body {
   margin: 0;
-  /* The deck's backdrop, verbatim: a sky gradient under a chessboard drawn
-     at a scale where only the idea of squares survives. Cards stay opaque
-     white on top of it — the pattern is backdrop only. */
-  background:
-    linear-gradient(45deg, var(--sky-sq) 25%, transparent 25% 75%, var(--sky-sq) 75%),
-    linear-gradient(45deg, var(--sky-sq) 25%, transparent 25% 75%, var(--sky-sq) 75%),
-    linear-gradient(178deg, var(--sky-top) 0%, var(--sky-bot) 100%);
-  background-size: 21vmin 21vmin, 21vmin 21vmin, cover;
-  background-position: 0 0, 10.5vmin 10.5vmin, 0 0;
-  background-attachment: fixed;
+  background: var(--bg);
   color: var(--text);
   font: 13px/1.45 var(--sans);
   -webkit-font-smoothing: antialiased;
@@ -1314,6 +1305,19 @@ h1, h2, h3, p, ol, ul { margin: 0; padding: 0; list-style: none; }
  * ------------------------------------------------------------------ */
 
 .app--lobby { height: auto; min-height: 100vh; overflow: visible; }
+
+/* The deck's backdrop, on the index only: a sky gradient under a chessboard
+   drawn at a scale where only the idea of squares survives. Cards stay
+   opaque white on top of it; the game page stays plain white. */
+.app--lobby {
+  background:
+    linear-gradient(45deg, var(--sky-sq) 25%, transparent 25% 75%, var(--sky-sq) 75%),
+    linear-gradient(45deg, var(--sky-sq) 25%, transparent 25% 75%, var(--sky-sq) 75%),
+    linear-gradient(178deg, var(--sky-top) 0%, var(--sky-bot) 100%);
+  background-size: 21vmin 21vmin, 21vmin 21vmin, cover;
+  background-position: 0 0, 10.5vmin 10.5vmin, 0 0;
+  background-attachment: fixed;
+}
 
 .lobby {
   width: 100%;
