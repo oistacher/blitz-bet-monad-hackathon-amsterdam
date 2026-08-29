@@ -1,6 +1,6 @@
 import { unrealised, type Portfolio } from '../lib/portfolio'
 import type { Settled } from '../lib/settlement'
-import type { Pricing } from '../hooks/usePricing'
+import { allOutcomes, type Pricing } from '../hooks/usePricing'
 
 export interface PositionsProps {
   portfolio: Portfolio
@@ -21,7 +21,7 @@ const money = (cents: number) => `${cents >= 0 ? '+' : '−'}$${Math.abs(cents /
 export function Positions({ portfolio, pricing, settled, ply }: PositionsProps) {
   if (portfolio.positions.length === 0 && settled.length === 0) return null
 
-  const all = [...pricing.capture, ...pricing.piece, ...pricing.horizon]
+  const all = allOutcomes(pricing)
   const open = portfolio.positions.reduce((sum, p) => {
     const fair = all.find((o) => o.id === p.outcomeId)?.fair
     return fair === undefined ? sum : sum + unrealised(p, fair)

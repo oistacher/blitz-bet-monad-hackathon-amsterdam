@@ -1,6 +1,7 @@
 import { Chess } from 'chess.js'
 import { policy } from '../src/lib/policy.ts'
-import { captureMarket, pieceMarket, horizonRollout, horizonOutcomes } from '../src/lib/markets.ts'
+import { isBlunder, marketsFor, horizonRollout, horizonOutcomes } from '../src/lib/markets.ts'
+import type { Outcome } from '../src/lib/markets.ts'
 
 function mulberry32(a: number) {
   return function () {
@@ -18,6 +19,8 @@ const positions: [string, string][] = [
   ['tactical: Legal trap-ish', 'r1bqkb1r/pppp1ppp/2n2n2/4p3/2B1P3/3P1N2/PPP2PPP/RNBQK2R b KQkq - 0 4'],
   ['queen hanging en prise', 'rnb1kbnr/pppp1ppp/8/4p3/6Pq/5P2/PPPPP2P/RNBQKBNR w KQkq - 1 3'],
   ['forced: in check', 'rnbqkbnr/ppp2ppp/8/3pp3/6P1/5P2/PPPPP2P/RNBQKBNR w KQkq - 0 3'],
+  ['queen can walk into a pawn', 'rnb1kbnr/pppp1ppp/8/4p3/6Pq/5P2/PPPPP2P/RNBQKBNR b KQkq - 1 3'],
+  ['sharp middlegame', 'r2q1rk1/pp2ppbp/2np1np1/2p5/2P1P3/2N2N1P/PPQB1PP1/R3KB1R b KQ - 0 10'],
 ]
 
 for (const [name, fen] of positions) {
@@ -27,15 +30,14 @@ for (const [name, fen] of positions) {
   const t1 = performance.now()
   console.log(`\n=== ${name} ===  (${c.turn() === 'w' ? 'White' : 'Black'} to move, ${pol.length} legal, policy ${(t1 - t0).toFixed(1)}ms)`)
   console.log('  top moves:', pol.slice(0, 5).map((m) => `${m.move.san} ${pct(m.prob)}`).join('  '))
-  const cap = captureMarket(c, 10)
-  console.log('  M1 capture:', cap.map((o) => `${o.label} ${pct(o.fair)}`).join('  '))
   for (const col of ['w', 'b'] as const) {
     const t2 = performance.now()
-    const pm = pieceMarket(c, 10, col)
+    const mk = marketsFor(c, 10, col)
     const t3 = performance.now()
-    console.log(`  M2 ${col} (depth ${pm.depth}, cov ${pct(pm.coverage)}, ${(t3 - t2).toFixed(0)}ms):`,
-      pm.outcomes.map((o) => `${o.label}${pct(o.fair)}`).join(' '),
-      '| sum', pm.outcomes.reduce((a, o) => a + o.fair, 0).toFixed(3))
+    console.log(`  M1 ${col} capture:`, mk.capture.map((o: Outcome) => `${o.label} ${pct(o.fair)}`).join('  '))
+    console.log(`  M2 ${col} (depth ${mk.depth}, cov ${pct(mk.coverage)}, ${(t3 - t2).toFixed(0)}ms):`,
+      mk.piece.map((o: Outcome) => `${o.label}${pct(o.fair)}`).join(' '),
+      '| sum', mk.piece.reduce((a: number, o: Outcome) => a + o.fair, 0).toFixed(3))
   }
   const t4 = performance.now()
   const roll = horizonRollout(fen, 10, 400, mulberry32(42))

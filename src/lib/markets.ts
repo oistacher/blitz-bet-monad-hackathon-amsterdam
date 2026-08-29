@@ -1,5 +1,15 @@
-import { Chess, type PieceSymbol } from 'chess.js'
-import { PIECE_NAME, PIECE_ORDER, fastPolicy, policy, recaptureSquareOf, type FastMove, type PolicyContext } from './policy'
+import { Chess, type Move, type PieceSymbol } from 'chess.js'
+import {
+  PIECE_NAME,
+  PIECE_ORDER,
+  VALUE,
+  exposure,
+  fastPolicy,
+  policy,
+  recaptureSquareOf,
+  type FastMove,
+  type PolicyContext,
+} from './policy'
 
 export interface Outcome {
   id: string
@@ -22,6 +32,36 @@ export interface Outcome {
 export const CAPTURE_BASE_RATE = 0.13
 export const CAPTURE_SHRINK = 0.07
 
+/**
+ * Material a move has to be expected to shed before it counts as a blunder, in
+ * pawns, net of anything it captures on the way in.
+ *
+ * Two pawns is where annotators have drawn this line for decades, and it is
+ * still what the engine reports on Lichess and Chess.com call a blunder rather
+ * than a mistake. It also lands in the right place against the piece values
+ * above: hanging a minor outright (3.2) counts, and so does handing one over
+ * for a pawn (2.2), while giving a pawn back in an exchange (1.0) and even the
+ * exchange sacrifice, rook for knight (1.8), do not. Those last two are
+ * decisions a player makes; a blunder is something that happens to them.
+ */
+export const BLUNDER_THRESHOLD = 2.0
+
+/**
+ * Blunders are far rarer per move than the post-mortem makes them feel — one
+ * decides the game, so it is the one anybody remembers. Lichess's own accuracy
+ * data puts a 2000-rated player somewhere near three moves in a hundred and a
+ * titled player nearer one; the games on this wire are mostly blitz, where the
+ * clock roughly doubles it. 4% splits that difference.
+ *
+ * The shrink is heavier than capture's 7% because the signal is weaker. SAN
+ * answers "was that a capture" exactly, so the capture book only has to shrink
+ * for policy error. Here the policy's answer is itself a guess: a one-ply
+ * static probe of the landing square, blind to the pin, the fork and the
+ * back-rank mate that account for most real blunders. It has earned less.
+ */
+export const BLUNDER_BASE_RATE = 0.04
+export const BLUNDER_SHRINK = 0.12
+
 /** Share of all moves played by each piece type, averaged over master games. */
 export const PIECE_BASE_RATE: Record<string, number> = {
   p: 0.35, n: 0.17, b: 0.15, r: 0.18, q: 0.1, k: 0.05,
@@ -41,98 +81,182 @@ function contextFor(chess: Chess, ply: number): PolicyContext {
 }
 
 /* ------------------------------------------------------------------ */
-/* Market 1 — will the next move be a capture?                         */
+/* Markets 1 and 2 — one player's capture, blunder and piece books     */
 /* ------------------------------------------------------------------ */
 
-export function captureMarket(chess: Chess, ply: number): Outcome[] {
-  const moves = policy(chess, contextFor(chess, ply))
-  let yes = 0
-  const squares: string[] = []
-  for (const m of moves) {
-    if (m.move.captured) {
-      yes += m.prob
-      if (m.prob > 0.02) squares.push(m.move.to)
-    }
-  }
-  const fair = shrink(yes, CAPTURE_BASE_RATE, CAPTURE_SHRINK)
-  return [
-    { id: 'capture-yes', label: 'Yes', fair, squares },
-    { id: 'capture-no', label: 'No', fair: 1 - fair },
-  ]
+export interface ColorMarkets {
+  /** Will this player's next move be a capture? */
+  capture: Outcome[]
+  /** Will it hang material? */
+  blunder: Outcome[]
+  /** Which piece will this player move? */
+  piece: Outcome[]
+  /** 1 when this player is to move, 2 when we price through the reply. */
+  depth: 1 | 2
+  /** Share of the opponent's reply mass expanded at depth 2. */
+  coverage: number
 }
 
-/* ------------------------------------------------------------------ */
-/* Market 2 — which piece moves next?                                  */
-/* ------------------------------------------------------------------ */
+interface Mass {
+  capture: number
+  captureSquares: string[]
+  blunder: number
+  blunderSquares: string[]
+  piece: Record<PieceSymbol, number>
+  pieceSquares: Record<PieceSymbol, string[]>
+}
 
-function pieceMassAt(chess: Chess, ply: number): { mass: Record<PieceSymbol, number>; squares: Record<PieceSymbol, string[]> } {
-  const mass = { p: 0, n: 0, b: 0, r: 0, q: 0, k: 0 } as Record<PieceSymbol, number>
-  const squares = { p: [], n: [], b: [], r: [], q: [], k: [] } as Record<PieceSymbol, string[]>
-  for (const m of policy(chess, contextFor(chess, ply))) {
-    mass[m.move.piece] += m.prob
-    if (m.prob > 0.03) squares[m.move.piece].push(m.move.to)
-  }
-  return { mass, squares }
+const emptyMass = (): Mass => ({
+  capture: 0,
+  captureSquares: [],
+  blunder: 0,
+  blunderSquares: [],
+  piece: { p: 0, n: 0, b: 0, r: 0, q: 0, k: 0 } as Record<PieceSymbol, number>,
+  pieceSquares: { p: [], n: [], b: [], r: [], q: [], k: [] } as Record<PieceSymbol, string[]>,
+})
+
+/**
+ * Does a move that expects to shed `shed` pawns of material, having captured
+ * `captured` on the way in, count as a blunder?
+ *
+ * The netting is the whole reason this is a function rather than a comparison.
+ * A queen that lands on a defended square is dropping nine pawns if she walked
+ * there and nothing at all if she took a rook and a knight is coming back for
+ * her — the same probe, the same number, opposite verdicts. Without the net,
+ * every recapture in the game prices as a blunder and the market is noise.
+ */
+function blundered(shed: number, captured?: PieceSymbol): boolean {
+  return shed - (captured ? VALUE[captured] : 0) > BLUNDER_THRESHOLD
 }
 
 /**
- * The piece market for a chosen player.
+ * Judge one concrete move against the same definition the market quotes, from
+ * the position *before* it is played.
+ *
+ * Nothing in the pricing path calls this — pricing reads `shed` off the policy
+ * pass for free, and re-probing every move would double the cost of the pass.
+ * It exists for the other side of the trade: settlement is handed a move list
+ * with no board attached, so whoever does own a board when a move arrives has
+ * to stamp the verdict on it there. Keeping that stamp and the quote on one
+ * definition is the only way the market settles against what it priced.
+ */
+export function isBlunder(chess: Chess, move: Move): boolean {
+  const me = move.color
+  const them = me === 'w' ? 'b' : 'w'
+  return blundered(exposure(chess, move, them, me, false).shed, move.captured)
+}
+
+/** One policy pass, read for all three markets at once. */
+function massAt(chess: Chess, ply: number): Mass {
+  const out = emptyMass()
+  for (const m of policy(chess, contextFor(chess, ply))) {
+    out.piece[m.move.piece] += m.prob
+    if (m.prob > 0.03) out.pieceSquares[m.move.piece].push(m.move.to)
+    if (m.move.captured) {
+      out.capture += m.prob
+      if (m.prob > 0.02) out.captureSquares.push(m.move.to)
+    }
+    // `shed` is what the policy's safety probe already measured while scoring
+    // this move — the one term in the score that costs a play-and-look. Read
+    // here it is free; asked for again it would be the most expensive thing
+    // on the tick.
+    if (blundered(m.shed, m.move.captured)) {
+      out.blunder += m.prob
+      // A tenth of the capture market's cut, because a blunder is by
+      // construction a move the policy dislikes: its mass is spread thin over
+      // many bad moves rather than concentrated on one good one. At 2% the
+      // overlay would go dark in exactly the positions worth looking at.
+      if (m.prob > 0.002) out.blunderSquares.push(m.move.to)
+    }
+  }
+  return out
+}
+
+/**
+ * One player's whole book.
  *
  * When that player is to move this is simply the ply-1 policy. When they are
  * *not* to move we have to price their reply, which means marginalising over
  * what the opponent does first: expand the top `PLY2_BRANCHING` replies by
- * probability, compute the piece distribution after each, and mix by weight.
+ * probability, compute the distribution after each, and mix by weight.
  * Truncating at 12 keeps >90% of the mass in practice while staying fast
  * enough to reprice inside a single animation frame.
+ *
+ * All three books ride the same expansion, so quoting the set costs no more
+ * than quoting any one of them alone — which is what makes a book per player
+ * affordable at all.
  */
-export function pieceMarket(chess: Chess, ply: number, forColor: 'w' | 'b'): {
-  outcomes: Outcome[]
-  depth: 1 | 2
-  coverage: number
-} {
-  const toMove = chess.turn()
-
-  if (toMove === forColor) {
-    const { mass, squares } = pieceMassAt(chess, ply)
-    return { outcomes: toOutcomes(mass, squares), depth: 1, coverage: 1 }
+export function marketsFor(chess: Chess, ply: number, forColor: 'w' | 'b'): ColorMarkets {
+  if (chess.turn() === forColor) {
+    return { ...toMarkets(massAt(chess, ply), forColor), depth: 1, coverage: 1 }
   }
 
   const replies = policy(chess, contextFor(chess, ply)).slice(0, PLY2_BRANCHING)
   const coverage = replies.reduce((a, m) => a + m.prob, 0)
-  const mixed = { p: 0, n: 0, b: 0, r: 0, q: 0, k: 0 } as Record<PieceSymbol, number>
-  const squares = { p: [], n: [], b: [], r: [], q: [], k: [] } as Record<PieceSymbol, string[]>
+  const mixed = emptyMass()
 
   for (const reply of replies) {
     chess.move({ from: reply.move.from, to: reply.move.to, promotion: reply.move.promotion })
     try {
       if (chess.isGameOver()) continue
-      const { mass } = pieceMassAt(chess, ply + 1)
+      const mass = massAt(chess, ply + 1)
       const w = reply.prob / (coverage || 1)
-      for (const piece of PIECE_ORDER) mixed[piece] += w * mass[piece]
+      mixed.capture += w * mass.capture
+      mixed.blunder += w * mass.blunder
+      for (const piece of PIECE_ORDER) mixed.piece[piece] += w * mass.piece[piece]
     } finally {
       chess.undo()
     }
   }
 
-  return { outcomes: toOutcomes(mixed, squares), depth: 2, coverage }
+  return { ...toMarkets(mixed, forColor), depth: 2, coverage }
 }
 
-function toOutcomes(mass: Record<PieceSymbol, number>, squares: Record<PieceSymbol, string[]>): Outcome[] {
-  const total = PIECE_ORDER.reduce((a, p) => a + mass[p], 0) || 1
+function toMarkets(
+  mass: Mass,
+  color: 'w' | 'b',
+): { capture: Outcome[]; blunder: Outcome[]; piece: Outcome[] } {
+  const fair = shrink(mass.capture, CAPTURE_BASE_RATE, CAPTURE_SHRINK)
+  const capture: Outcome[] = [
+    {
+      id: `capture-${color}-yes`,
+      label: 'Yes',
+      fair,
+      squares: mass.captureSquares.slice(0, 6),
+      meta: { color, want: true },
+    },
+    { id: `capture-${color}-no`, label: 'No', fair: 1 - fair, meta: { color, want: false } },
+  ]
+
+  const blunderFair = shrink(mass.blunder, BLUNDER_BASE_RATE, BLUNDER_SHRINK)
+  const blunder: Outcome[] = [
+    {
+      id: `blunder-${color}-yes`,
+      label: 'Yes',
+      fair: blunderFair,
+      squares: mass.blunderSquares.slice(0, 6),
+      meta: { color, want: true },
+    },
+    { id: `blunder-${color}-no`, label: 'No', fair: 1 - blunderFair, meta: { color, want: false } },
+  ]
+
+  const total = PIECE_ORDER.reduce((a, p) => a + mass.piece[p], 0) || 1
   // A piece with no legal move stays at zero — that is a fact about the
   // position, not model uncertainty, so it is exempt from the shrink.
-  const legal = PIECE_ORDER.filter((p) => mass[p] > 0)
+  const legal = PIECE_ORDER.filter((p) => mass.piece[p] > 0)
   const baseTotal = legal.reduce((a, p) => a + PIECE_BASE_RATE[p], 0) || 1
-  return PIECE_ORDER.map((piece) => ({
-    id: `piece-${piece}`,
-    label: PIECE_NAME[piece],
+  const piece: Outcome[] = PIECE_ORDER.map((p) => ({
+    id: `piece-${color}-${p}`,
+    label: PIECE_NAME[p],
     fair:
-      mass[piece] > 0
-        ? shrink(mass[piece] / total, PIECE_BASE_RATE[piece] / baseTotal, PIECE_SHRINK)
+      mass.piece[p] > 0
+        ? shrink(mass.piece[p] / total, PIECE_BASE_RATE[p] / baseTotal, PIECE_SHRINK)
         : 0,
-    squares: squares[piece].slice(0, 6),
-    meta: { piece },
+    squares: mass.pieceSquares[p].slice(0, 6),
+    meta: { piece: p, color },
   }))
+
+  return { capture, blunder, piece }
 }
 
 /* ------------------------------------------------------------------ */

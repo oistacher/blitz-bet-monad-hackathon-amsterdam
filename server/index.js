@@ -2,7 +2,7 @@ import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 import fs from 'node:fs'
 import express from 'express'
-import { tvChannels, streamGame, LichessUnreachable } from './lichess.js'
+import { tvChannels, gamesByIds, streamGame, LichessUnreachable } from './lichess.js'
 import { loadDemoGame, demoGameList } from './demo.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -59,6 +59,16 @@ app.get('/api/lobby', async (_req, res) => {
         rating: v.rating ?? null,
         color: v.color || 'white',
       }))
+    // Best effort second hop: fills in the opponent and the speed. A card with
+    // one named player is still a usable card, so failure here is never fatal.
+    const details = await gamesByIds(live.map((g) => g.id)).catch(() => new Map())
+    for (const entry of live) {
+      const d = details.get(entry.id)
+      if (!d) continue
+      entry.speed = d.speed
+      entry.white = d.white
+      entry.black = d.black
+    }
     res.json({ live, demo, liveError: null })
   } catch (err) {
     const message = err instanceof LichessUnreachable

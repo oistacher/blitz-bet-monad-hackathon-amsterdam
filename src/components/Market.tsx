@@ -1,50 +1,69 @@
-import { useMemo, useState, type ReactNode } from 'react'
+import { useMemo, type ReactNode } from 'react'
 import type { Outcome } from '../lib/markets'
-import { buildBook, edgeOf, largestRemainder, overround, type Book } from '../lib/book'
-import { OrderBook } from './OrderBook'
-import { EdgeMeter } from './EdgeMeter'
+import { buildBook, largestRemainder, type Book } from '../lib/book'
+
+export type MarketVariant = 'line' | 'dial'
+
+/**
+ * One colour scale for every probability on screen.
+ *
+ * A percentage means the same thing in the capture bar as it does in a piece
+ * ring, so it should be the same colour in both — the reader learns the scale
+ * once and then reads every number on the page without a legend. Bands rather
+ * than a gradient, because the eye cannot resolve a continuous hue ramp into a
+ * value anyway, and three states is what the number is actually saying:
+ * likely, live, unlikely.
+ *
+ * The bands are set for six-way markets as much as for binaries: split six
+ * ways, a leading outcome sits near 40%, so a midpoint threshold would paint
+ * every piece red and say nothing.
+ */
+export function tone(p: number): 'high' | 'mid' | 'low' {
+  if (p >= 0.5) return 'high'
+  if (p >= 0.2) return 'mid'
+  return 'low'
+}
 
 export interface MarketProps {
   id: string
-  title: string
+  /** The card in one line. It is the only prose on the card. */
   question: string
   outcomes: Outcome[]
   /** Changes whenever the position does; seeds the book so sizes stay stable. */
   epoch: string
-  ply: number
-  renderLabel?: (outcome: Outcome) => ReactNode
-  toolbar?: ReactNode
-  note?: ReactNode
-  provisional?: boolean
+  variant: MarketVariant
+  /** Dial only. Six pieces read as two columns of three; four buckets as four. */
+  columns?: number
+  renderGlyph?: (outcome: Outcome) => ReactNode
   onTrade: (args: { marketId: string; outcome: Outcome; side: 'buy' | 'sell'; book: Book }) => void
   onHover?: (squares: string[] | null) => void
 }
 
 /**
- * One market card.
+ * One market: a question and the price of each answer.
  *
- * The edge readout is always on screen — it is the thing the whole page exists
- * to show — while the depth ladder is behind a toggle. Three markets each
- * carrying a permanently expanded book runs to about two viewports, which
- * means the third market is never seen; three markets carrying a permanent
- * edge strip fit in one.
+ * Everything that was not one of those two things is gone. A binary market
+ * used to be drawn as two boxes each carrying its own percentage, which is
+ * the same fact printed twice — Yes at 1% *is* No at 99% — inside two frames
+ * that made it look like two separate decisions. It is now a single bar: the
+ * two names sit at the ends where they belong and the split is the only
+ * drawing on the card.
+ *
+ * The depth ladder, the overround readout and the fair-value verdict all came
+ * off with it. They were a second UI stacked under the first, and the price
+ * you pay is the number on the thing you click.
  */
 export function Market({
   id,
-  title,
   question,
   outcomes,
   epoch,
-  renderLabel,
-  toolbar,
-  note,
-  provisional,
+  variant,
+  columns = 3,
+  renderGlyph,
   onTrade,
   onHover,
 }: MarketProps) {
-  const [selected, setSelected] = useState<string | null>(null)
-  const [showBook, setShowBook] = useState(false)
-
   const books = useMemo(() => {
     const map = new Map<string, Book>()
     for (const o of outcomes) map.set(o.id, buildBook(o.id, o.fair, epoch))
@@ -53,141 +72,148 @@ export function Market({
 
   const percents = useMemo(() => largestRemainder(outcomes.map((o) => o.fair)), [outcomes])
 
-  // Largest-remainder keeps the column summing to 100, but a live outcome that
+  // Largest-remainder keeps the card summing to 100, but a live outcome that
   // rounds to zero must not read as impossible.
   const showPct = (i: number) => {
     const rounded = percents[i]
-    if (rounded === 0 && outcomes[i].fair > 0) return '<1%'
-    if (rounded === 100 && outcomes[i].fair < 1) return '>99%'
-    return `${rounded}%`
+    if (rounded === 0 && outcomes[i].fair > 0) return '<1'
+    if (rounded === 100 && outcomes[i].fair < 1) return '>99'
+    return String(rounded)
   }
 
-  const leader = outcomes.reduce<Outcome | null>(
-    (best, o) => (!best || o.fair > best.fair ? o : best),
-    null,
-  )
-  const active = (selected && outcomes.some((o) => o.id === selected) ? selected : null) ?? leader?.id ?? null
-  const activeOutcome = outcomes.find((o) => o.id === active) ?? null
-  const activeBook = active ? books.get(active) : undefined
-  const cut = outcomes.length > 1 ? overround([...books.values()]) : 0
+  const buy = (outcome: Outcome) => {
+    const book = books.get(outcome.id)
+    if (book) onTrade({ marketId: id, outcome, side: 'buy', book })
+  }
+
+  const head = <h2 className="market__question" id={`${id}-q`}>{question}</h2>
 
   if (outcomes.length === 0) {
     return (
       <section className="market market--empty">
-        <header className="market__head">
-          <div className="market__heading">
-            <h2 className="market__title">{title}</h2>
-            <p className="market__question">{question}</p>
+        {head}
+        <p className="market__void">No market — the game is over.</p>
+      </section>
+    )
+  }
+
+  if (variant === 'line') {
+    const [yes, no] = outcomes
+    const split = Math.min(96, Math.max(4, yes.fair * 100))
+    return (
+      <section className="market" aria-labelledby={`${id}-q`}>
+        {head}
+        <div className="line">
+          <button
+            type="button"
+            className="line__end line__end--yes"
+            onClick={() => buy(yes)}
+            onMouseEnter={() => onHover?.(yes.squares ?? null)}
+            onMouseLeave={() => onHover?.(null)}
+            title={`Buy Yes at ${books.get(yes.id)?.bestAsk}¢`}
+          >
+            <span className="line__word">Yes</span>
+            <span className="line__cents">{books.get(yes.id)?.bestAsk}¢</span>
+          </button>
+
+          <div className="line__gauge">
+            <span className={`line__value line__value--${tone(yes.fair)}`} style={{ left: `${split}%` }}>
+              {showPct(0)}<em>%</em>
+            </span>
+            <span className="line__track" aria-hidden="true">
+              <span
+                className={`line__fill line__fill--${tone(yes.fair)}`}
+                style={{ width: `${split}%` }}
+              />
+            </span>
           </div>
-        </header>
-        <p className="market__void">Settled — no market while the game is over.</p>
+
+          <button
+            type="button"
+            className="line__end line__end--no"
+            onClick={() => buy(no)}
+            title={`Buy No at ${books.get(no.id)?.bestAsk}¢`}
+          >
+            <span className="line__word">No</span>
+            <span className="line__cents">{books.get(no.id)?.bestAsk}¢</span>
+          </button>
+        </div>
       </section>
     )
   }
 
   return (
-    <section className="market" aria-labelledby={`${id}-title`}>
-      <header className="market__head">
-        <div className="market__heading">
-          <h2 className="market__title" id={`${id}-title`}>{title}</h2>
-          <p className="market__question">{question}</p>
-        </div>
-        {toolbar}
-      </header>
-
-      <ol className="market__outcomes">
+    <section className="market" aria-labelledby={`${id}-q`}>
+      {head}
+      <ol className="dials" style={{ '--cols': columns } as React.CSSProperties}>
         {outcomes.map((outcome, i) => {
           const book = books.get(outcome.id)!
-          const edge = edgeOf(outcome.fair, book)
-          const isActive = outcome.id === active
+          const dead = outcome.fair <= 0
           return (
             <li
               key={outcome.id}
-              className={`outcome${isActive ? ' outcome--active' : ''}`}
+              className={`tile${dead ? ' tile--dead' : ''}`}
               onMouseEnter={() => onHover?.(outcome.squares ?? null)}
               onMouseLeave={() => onHover?.(null)}
             >
               <button
                 type="button"
-                className="outcome__main"
-                onClick={() => setSelected(outcome.id)}
-                aria-pressed={isActive}
+                className="tile__face"
+                onClick={() => buy(outcome)}
+                disabled={dead}
+                title={dead ? 'No legal move' : `Buy ${outcome.label} at ${book.bestAsk}¢`}
               >
-                <span className="outcome__label">
-                  {renderLabel ? renderLabel(outcome) : outcome.label}
-                </span>
-                <span className="outcome__bar" aria-hidden="true">
-                  <span className="outcome__fill" style={{ width: `${outcome.fair * 100}%` }} />
-                </span>
-                <span className="outcome__pct">{showPct(i)}</span>
-                <span className={`outcome__edge outcome__edge--${edge.side}`}>
-                  {edge.side === 'none' ? '' : `${edge.side === 'buy' ? '+' : '−'}${edge.cents.toFixed(1)}`}
+                <Dial value={outcome.fair}>
+                  {renderGlyph ? (
+                    renderGlyph(outcome)
+                  ) : (
+                    <span className={`dial__pct pct--${tone(outcome.fair)}`}>
+                      {showPct(i)}<em>%</em>
+                    </span>
+                  )}
+                </Dial>
+                <span className="tile__label">
+                  {renderGlyph && (
+                    <span className={`tile__pct pct--${tone(outcome.fair)}`}>
+                      {showPct(i)}<em>%</em>
+                    </span>
+                  )}
+                  <span className="tile__name">{outcome.label}</span>
                 </span>
               </button>
-              <span className="outcome__quotes">
-                <button
-                  type="button"
-                  className="quote quote--sell"
-                  onClick={() => onTrade({ marketId: id, outcome, side: 'sell', book })}
-                  title={`Sell 100 at ${book.bestBid}¢`}
-                >
-                  {book.bestBid}
-                </button>
-                <button
-                  type="button"
-                  className="quote quote--buy"
-                  onClick={() => onTrade({ marketId: id, outcome, side: 'buy', book })}
-                  title={`Buy 100 at ${book.bestAsk}¢`}
-                >
-                  {book.bestAsk}
-                </button>
-              </span>
             </li>
           )
         })}
       </ol>
-
-      {activeOutcome && activeBook && (
-        <div className="market__detail">
-          <div className="market__detail-head">
-            <span className="market__detail-for">
-              {renderLabel ? renderLabel(activeOutcome) : activeOutcome.label}
-            </span>
-            <span className="market__detail-tools">
-              {outcomes.length > 1 && (
-                <span className="market__overround" title="Cost of buying every outcome, minus 100¢">
-                  overround {cut >= 0 ? '+' : ''}{cut.toFixed(1)}¢
-                </span>
-              )}
-              <button
-                type="button"
-                className="ghost ghost--sm"
-                onClick={() => setShowBook((v) => !v)}
-                aria-expanded={showBook}
-              >
-                {showBook ? 'hide book' : 'book'}
-              </button>
-            </span>
-          </div>
-
-          <EdgeMeter
-            book={activeBook}
-            fair={activeOutcome.fair}
-            edge={edgeOf(activeOutcome.fair, activeBook)}
-            provisional={provisional}
-          />
-
-          {showBook && (
-            <OrderBook
-              book={activeBook}
-              fair={activeOutcome.fair}
-              onHit={(side) => onTrade({ marketId: id, outcome: activeOutcome, side, book: activeBook })}
-            />
-          )}
-        </div>
-      )}
-
-      {note && <p className="market__note">{note}</p>}
     </section>
+  )
+}
+
+/**
+ * A ring rather than a bar.
+ *
+ * Six bars stacked down a column all start at the same left edge, so the eye
+ * reads them as one chart and the small ones vanish into it. Six rings are six
+ * objects; each carries its own share around a closed loop, which is legible
+ * at 2% as well as at 60%, and the middle is free for the thing being priced.
+ */
+function Dial({ value, children }: { value: number; children?: ReactNode }) {
+  const R = 26
+  const C = 2 * Math.PI * R
+  const band = tone(value)
+  return (
+    <span className="dial">
+      <svg className="dial__svg" viewBox="0 0 64 64" aria-hidden="true">
+        <circle className="dial__track" cx="32" cy="32" r={R} />
+        <circle
+          className={`dial__arc dial__arc--${band}`}
+          cx="32"
+          cy="32"
+          r={R}
+          strokeDasharray={`${C * Math.min(1, Math.max(0, value))} ${C}`}
+        />
+      </svg>
+      <span className="dial__centre">{children}</span>
+    </span>
   )
 }

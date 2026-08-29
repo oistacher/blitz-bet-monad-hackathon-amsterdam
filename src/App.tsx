@@ -1,68 +1,230 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Chess, type PieceSymbol } from 'chess.js'
 import { Board, materialBalance } from './components/Board'
+import { Header, type Category } from './components/Header'
+import { Lobby } from './components/Lobby'
 import { Market } from './components/Market'
 import { PieceGlyph } from './components/Pieces'
-import { GamePanel } from './components/GamePanel'
-import { GamePicker } from './components/GamePicker'
 import { Positions } from './components/Positions'
-import { useGameStream } from './hooks/useGameStream'
+import { formatClock, useTickingClock } from './hooks/useClock'
+import { useGameStream, type GameState } from './hooks/useGameStream'
 import { useLobby } from './hooks/useLobby'
 import { usePricing } from './hooks/usePricing'
+import { parseGamePath, streamPathFor, useRoute } from './hooks/useRoute'
 
-import { HORIZON_BUCKETS, HORIZON_PLIES, horizonStdError } from './lib/markets'
-import { emptyPortfolio, exposure, trade, type Portfolio } from './lib/portfolio'
-import { settleAll, type Claim, type Settled } from './lib/settlement'
+import { HORIZON_BUCKETS, type ColorMarkets } from './lib/markets'
+import { winnerMarket } from './lib/winner'
+import { emptyPortfolio, trade, type Portfolio } from './lib/portfolio'
+import { endingFrom, settleAll, type Claim, type Settled } from './lib/settlement'
 import type { Book } from './lib/book'
 import type { Outcome } from './lib/markets'
 
 const DEFAULT_TICKET = 100 // shares
 
 /** What a click on this outcome is actually a bet on. */
-function claimFor(marketId: string, outcome: Outcome, pieceSide: 'w' | 'b'): Claim | null {
-  if (marketId === 'capture') return { kind: 'capture', want: outcome.id === 'capture-yes' }
-  if (marketId === 'piece') {
-    return { kind: 'piece', want: String(outcome.meta?.piece ?? 'p'), color: pieceSide }
+function claimFor(marketId: string, outcome: Outcome): Claim | null {
+  const color = (outcome.meta?.color as 'w' | 'b') ?? 'w'
+  const want = outcome.meta?.want === true
+  if (marketId === 'winner') {
+    return { kind: 'winner', want: (outcome.meta?.winner as 'w' | 'b' | 'draw') ?? 'draw' }
+  }
+  if (marketId.startsWith('capture')) return { kind: 'capture', want, color }
+  if (marketId.startsWith('blunder')) return { kind: 'blunder', want, color }
+  if (marketId.startsWith('piece')) {
+    return { kind: 'piece', want: String(outcome.meta?.piece ?? 'p'), color }
   }
   const bucket = HORIZON_BUCKETS.find((b) => b.id === outcome.id)
   return bucket ? { kind: 'horizon', from: bucket.from, to: bucket.to } : null
 }
 
 export function App() {
+  const route = useRoute()
   const lobby = useLobby()
-  const [path, setPath] = useState<string | null>(null)
-  const [orientation, setOrientation] = useState<'w' | 'b'>('w')
-  const [pieceFor, setPieceFor] = useState<'w' | 'b' | null>(null)
   const [portfolio, setPortfolio] = useState<Portfolio>(emptyPortfolio)
-  const [hovered, setHovered] = useState<string[] | null>(null)
+  const [orientation, setOrientation] = useState<'w' | 'b'>('w')
   const [toast, setToast] = useState<string | null>(null)
   const [settled, setSettled] = useState<Settled[]>([])
+  const [query, setQuery] = useState('')
+  const [sport, setSport] = useState('chess')
 
-  // Default to the first thing the lobby offers: a live game if lichess is
-  // reachable, otherwise a bundled one.
-  const resolvedPath = useMemo(() => {
-    if (path) return path
-    if (lobby.loading) return null
-    if (lobby.live.length > 0) return `/api/stream/game/${lobby.live[0].id}`
-    if (lobby.demo.length > 0) return `/api/stream/demo/${lobby.demo[0].id}`
-    return null
-  }, [path, lobby])
+  const target = parseGamePath(route.path)
 
-  const game = useGameStream(resolvedPath)
+  // Only chess has a feed behind it. The rest are listed rather than hidden
+  // because an empty shelf is information — it says what this is going to be,
+  // and it is honest about what is not there yet.
+  const categories: Category[] = [
+    { id: 'chess', label: 'Chess', count: lobby.live.length + lobby.demo.length },
+    { id: 'cs2', label: 'CS2', count: null },
+    { id: 'dota2', label: 'Dota 2', count: null },
+    { id: 'soccer', label: 'Soccer', count: null },
+    { id: 'lol', label: 'LoL', count: null },
+  ]
+
+  return (
+    <div className={`app${target ? ' app--game' : ' app--lobby'}`}>
+      <Header
+        portfolio={portfolio}
+        onHome={() => route.go('/')}
+        search={target ? undefined : { value: query, onChange: setQuery }}
+        categories={target ? undefined : { items: categories, active: sport, onSelect: setSport }}
+      >
+        {target && (
+          <button
+            type="button"
+            className="ghost"
+            onClick={() => setOrientation((o) => (o === 'w' ? 'b' : 'w'))}
+            title="Flip the board"
+          >
+            flip
+          </button>
+        )}
+      </Header>
+
+      {target ? (
+        <GameView
+          key={`${target.source}-${target.id}`}
+          source={target.source}
+          id={target.id}
+          orientation={orientation}
+          portfolio={portfolio}
+          setPortfolio={setPortfolio}
+          setToast={setToast}
+          settled={settled}
+          setSettled={setSettled}
+        />
+      ) : sport === 'chess' ? (
+        <Lobby
+          lobby={lobby}
+          query={query}
+          onOpen={(source, id) => route.go(`/game/${source}/${id}`)}
+        />
+      ) : (
+        <main className="lobby">
+          <p className="lobby__empty">
+            No {categories.find((c) => c.id === sport)?.label} markets yet — chess is the only
+            feed wired up.
+          </p>
+        </main>
+      )}
+
+      {toast && (
+        <button type="button" className="toast" onClick={() => setToast(null)}>
+          {toast}
+        </button>
+      )}
+    </div>
+  )
+}
+
+/**
+ * The heading of one player's column: who they are, their clock, and whether
+ * their book is being priced one ply out or two.
+ */
+function RailHead({
+  color,
+  game,
+  turn,
+  markets,
+  material,
+}: {
+  color: 'w' | 'b'
+  game: GameState
+  turn: 'w' | 'b'
+  markets: ColorMarkets
+  material: number
+}) {
+  const player = color === 'w' ? game.meta?.white : game.meta?.black
+  const running = turn === color && game.status === 'live'
+  const clock = useTickingClock(
+    color === 'w' ? game.clock.w : game.clock.b,
+    game.clockStampedAt,
+    running,
+  )
+  const advantage = color === 'w' ? material : -material
+  const onTurn = color === turn
+
+  return (
+    <header className={`rail__head${onTurn ? ' rail__head--on' : ''}`}>
+      <span className="rail__who">
+        <span className={`rail__dot rail__dot--${color}`} aria-hidden="true" />
+        <span className="rail__name">{player?.name ?? (color === 'w' ? 'White' : 'Black')}</span>
+        {player?.rating != null && <span className="rail__rating">{player.rating}</span>}
+        {advantage > 0 && <span className="rail__material">+{advantage}</span>}
+      </span>
+      <span className="rail__meta">
+        {onTurn ? (
+          <span className="rail__turn">to move</span>
+        ) : (
+          markets.depth === 2 && (
+            <span className="rail__depth" title="Priced through the opponent's reply">
+              2-ply
+            </span>
+          )
+        )}
+        <span className={`rail__clock${clock !== null && clock < 10 ? ' rail__clock--low' : ''}`}>
+          {formatClock(clock)}
+        </span>
+      </span>
+    </header>
+  )
+}
+
+interface GameViewProps {
+  source: 'live' | 'demo'
+  id: string
+  orientation: 'w' | 'b'
+  portfolio: Portfolio
+  setPortfolio: React.Dispatch<React.SetStateAction<Portfolio>>
+  setToast: (t: string | null) => void
+  settled: Settled[]
+  setSettled: React.Dispatch<React.SetStateAction<Settled[]>>
+}
+
+function GameView({
+  source,
+  id,
+  orientation,
+  portfolio,
+  setPortfolio,
+  setToast,
+  settled,
+  setSettled,
+}: GameViewProps) {
+  const [hovered, setHovered] = useState<string[] | null>(null)
+
+  const game = useGameStream(streamPathFor(source, id))
   const turn = useMemo(() => {
     try { return new Chess(game.fen).turn() } catch { return 'w' as const }
   }, [game.fen])
 
-  // The piece market follows whoever is to move until you pin a side yourself.
-  const pieceSide = pieceFor ?? turn
-  const pricing = usePricing(game.fen, game.ply, pieceSide)
+  const pricing = usePricing(game.fen, game.ply)
+  const material = materialBalance(game.fen)
+  const epoch = `${game.meta?.id ?? id}:${game.ply}`
 
-  const epoch = `${game.meta?.id ?? 'none'}:${game.ply}`
+  const winner = useMemo(
+    () =>
+      winnerMarket(
+        {
+          whiteRating: game.meta?.white?.rating ?? null,
+          blackRating: game.meta?.black?.rating ?? null,
+          speed: game.meta?.speed ?? null,
+          material,
+        },
+        { white: game.meta?.white?.name, black: game.meta?.black?.name },
+      ),
+    [game.meta, material],
+  )
 
   const onTrade = useCallback(
     ({ marketId, outcome, side, book }: { marketId: string; outcome: Outcome; side: 'buy' | 'sell'; book: Book }) => {
-      const claim = claimFor(marketId, outcome, pieceSide)
+      const claim = claimFor(marketId, outcome)
       if (!claim) return
+      const depth =
+        claim.kind === 'horizon' || claim.kind === 'winner'
+          ? 1
+          : claim.color === 'w'
+            ? pricing.white.depth
+            : pricing.black.depth
       setPortfolio((prev) => {
         const result = trade(prev, book, {
           marketId,
@@ -72,7 +234,7 @@ export function App() {
           shares: DEFAULT_TICKET,
           ply: game.ply,
           claim,
-          depth: marketId === 'piece' ? pricing.pieceDepth : 1,
+          depth,
         })
         setToast(
           result.rejected
@@ -82,18 +244,20 @@ export function App() {
         return result.portfolio
       })
     },
-    [game.ply, pieceSide, pricing.pieceDepth],
+    [game.ply, pricing.white.depth, pricing.black.depth, setPortfolio, setToast],
   )
 
   // Settle whatever the board can now answer. These markets resolve every
   // move, so a position is either paid out or still open — never marked
-  // against a position it was not written on.
-  const settledPly = useRef(-1)
+  // against a position it was not written on. The result market is the one
+  // exception, and it waits for the game to end.
+  const settledAt = useRef('')
   useEffect(() => {
-    if (game.ply === settledPly.current) return
-    settledPly.current = game.ply
+    const stamp = `${game.ply}:${game.gameOver}`
+    if (stamp === settledAt.current) return
+    settledAt.current = stamp
     setPortfolio((prev) => {
-      const round = settleAll(prev, game.moves)
+      const round = settleAll(prev, game.moves, endingFrom(game.result, game.gameOver))
       if (round.settled.length === 0) return prev
       setSettled((s) => [...round.settled, ...s].slice(0, 8))
       const net = round.settled.reduce((x, r) => x + r.pnl, 0)
@@ -102,164 +266,98 @@ export function App() {
       )
       return round.portfolio
     })
-  }, [game.ply, game.moves])
+  }, [game.ply, game.moves, game.gameOver, game.result, setPortfolio, setSettled, setToast])
 
-  const captureLeader = pricing.capture[0]
-  const horizonError = pricing.horizon.length
-    ? horizonStdError(Math.max(...pricing.horizon.map((o) => o.fair)), pricing.playouts)
-    : 0
+  const onMove = turn === 'w' ? pricing.white : pricing.black
+  const defaultCandidates = onMove.capture[0]?.squares ?? []
 
-  const badge = game.meta?.source === 'demo' ? 'replay' : game.status
+  /** One player's whole book: two binaries, then the piece board. */
+  const rail = (color: 'w' | 'b', markets: ColorMarkets) => {
+    const who = color === 'w' ? 'White' : 'Black'
+    return (
+      <aside className={`rail rail--${color}`}>
+        <RailHead color={color} game={game} turn={turn} markets={markets} material={material} />
 
-  return (
-    <div className="app">
-      <header className="topbar">
-        <div className="brand">
-          <span className="brand__mark" aria-hidden="true" />
-          <span className="brand__name">GAMBIT</span>
-          <span className="brand__tag">live chess prediction market</span>
-        </div>
-
-        <GamePicker
-          lobby={lobby}
-          value={resolvedPath}
-          onChange={(next) => { setPath(next); setPieceFor(null) }}
+        <Market
+          id={`capture-${color}`}
+          question={`Does ${who} capture?`}
+          outcomes={markets.capture}
+          epoch={epoch}
+          variant="line"
+          onTrade={onTrade}
+          onHover={setHovered}
         />
 
-        <div className="topbar__state">
-          <span className={`badge badge--${badge}`}>{badge}</span>
-          <span className="wallet">
-            <span className="wallet__label">balance</span>
-            <span className="wallet__value">${(portfolio.cash / 100).toFixed(2)}</span>
-          </span>
-          <span className="wallet">
-            <span className="wallet__label">at risk</span>
-            <span className="wallet__value">${(exposure(portfolio) / 100).toFixed(2)}</span>
-          </span>
-        </div>
-      </header>
+        <Market
+          id={`blunder-${color}`}
+          question={`Does ${who} blunder?`}
+          outcomes={markets.blunder}
+          epoch={epoch}
+          variant="line"
+          onTrade={onTrade}
+          onHover={setHovered}
+        />
 
-      {lobby.liveError && (
-        <div className="notice" role="status">
-          <strong>Live feed unavailable.</strong> {lobby.liveError} — trading bundled replays instead.
-        </div>
-      )}
+        <Market
+          id={`piece-${color}`}
+          question={`Which piece does ${who} move?`}
+          outcomes={markets.piece}
+          epoch={epoch}
+          variant="dial"
+          columns={2}
+          renderGlyph={(o) => (
+            <PieceGlyph type={(o.meta?.piece ?? 'p') as PieceSymbol} color={color} />
+          )}
+          onTrade={onTrade}
+          onHover={setHovered}
+        />
+      </aside>
+    )
+  }
 
+  return (
+    <>
       <main className="stage">
-        <section className="stage__game">
-          <GamePanel
-            game={game}
-            orientation={orientation}
-            turn={turn}
-            material={materialBalance(game.fen)}
-            onFlip={() => setOrientation((o) => (o === 'w' ? 'b' : 'w'))}
-          />
+        {rail('w', pricing.white)}
+
+        <section className="stage__centre">
           <Board
             fen={game.fen}
             orientation={orientation}
             lastMove={game.lastMove}
             checkSquare={game.checkSquare}
-            candidates={hovered ?? captureLeader?.squares ?? []}
+            candidates={hovered ?? defaultCandidates}
           />
+
+          {/* The two markets that belong to the position rather than to a
+              player, side by side so the board keeps its height. */}
+          <div className="strip">
+            <Market
+              id="winner"
+              question="Who wins?"
+              outcomes={winner}
+              epoch={epoch}
+              variant="dial"
+              columns={3}
+              onTrade={onTrade}
+            />
+
+            <Market
+              id="horizon"
+              question="How soon is the next check?"
+              outcomes={pricing.horizon}
+              epoch={epoch}
+              variant="dial"
+              columns={4}
+              onTrade={onTrade}
+            />
+          </div>
         </section>
 
-        <aside className="stage__rail">
-          <Market
-            id="capture"
-            title="Capture"
-            question="Is the next move a capture?"
-            outcomes={pricing.capture}
-            epoch={epoch}
-            ply={game.ply}
-            onTrade={onTrade}
-            onHover={setHovered}
-            note={
-              pricing.legalMoves > 0
-                ? `${pricing.legalMoves} legal moves · ${turn === 'w' ? 'White' : 'Black'} to move`
-                : undefined
-            }
-          />
-
-          <Market
-            id="piece"
-            title="Piece"
-            question={
-              pieceSide === turn
-                ? 'Which piece moves next?'
-                : 'Which piece do they answer with?'
-            }
-            outcomes={pricing.piece}
-            epoch={epoch}
-            ply={game.ply}
-            onTrade={onTrade}
-            onHover={setHovered}
-            renderLabel={(o) => (
-              <>
-                <PieceGlyph type={(o.meta?.piece ?? 'p') as PieceSymbol} color={pieceSide} />
-                <span>{o.label}</span>
-              </>
-            )}
-            toolbar={
-              <div className="segmented" role="group" aria-label="Bet on which player">
-                {(['w', 'b'] as const).map((side) => {
-                  const player = side === 'w' ? game.meta?.white : game.meta?.black
-                  return (
-                    <button
-                      key={side}
-                      type="button"
-                      className={`segmented__btn${pieceSide === side ? ' segmented__btn--on' : ''}`}
-                      onClick={() => setPieceFor(side)}
-                      aria-pressed={pieceSide === side}
-                    >
-                      <span className={`segmented__dot segmented__dot--${side}`} aria-hidden="true" />
-                      <span className="segmented__name">{player?.name ?? (side === 'w' ? 'White' : 'Black')}</span>
-                      {side === turn && <span className="segmented__turn">to move</span>}
-                    </button>
-                  )
-                })}
-              </div>
-            }
-            note={
-              pricing.piece.length === 0 ? undefined : pieceSide === turn ? (
-                'Priced on the move about to be played.'
-              ) : (
-                <>
-                  Priced <strong>two plies out</strong> — {(pricing.pieceCoverage * 100).toFixed(0)}% of
-                  the opponent's replies expanded. Wider than a live market by construction.
-                </>
-              )
-            }
-          />
-
-          <Market
-            id="horizon"
-            title="Next check"
-            question={`How soon is the next check or mate? (within ${HORIZON_PLIES} plies)`}
-            outcomes={pricing.horizon}
-            epoch={epoch}
-            ply={game.ply}
-            provisional={!pricing.converged}
-            onTrade={onTrade}
-            note={
-              <>
-                {pricing.playouts} Monte-Carlo playouts · ±{(horizonError * 100).toFixed(1)}pp
-                {pricing.converged ? '' : ' · converging'}
-                {pricing.mateShare > 0.02 && (
-                  <> · <strong>{(pricing.mateShare * 100).toFixed(0)}% end in mate</strong></>
-                )}
-              </>
-            }
-          />
-
-          <Positions portfolio={portfolio} pricing={pricing} settled={settled} ply={game.ply} />
-        </aside>
+        {rail('b', pricing.black)}
       </main>
 
-      {toast && (
-        <button type="button" className="toast" onClick={() => setToast(null)}>
-          {toast}
-        </button>
-      )}
-    </div>
+      <Positions portfolio={portfolio} pricing={pricing} settled={settled} ply={game.ply} />
+    </>
   )
 }

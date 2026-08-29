@@ -1,43 +1,85 @@
 /* ------------------------------------------------------------------ *
  * Tokens
  *
- * Google Fonts is blocked, so the type is the system stack and every
- * number carries tabular-nums — a price that changes width as it ticks
+ * One face — Inter, self-hosted so the page never waits on a CDN — and a
+ * palette with no hue in it at all. The screen is a chessboard next to a
+ * book of prices, and both of those are black-and-white objects; every
+ * colour that was here before was decoration competing with them.
+ *
+ * The only two hues left belong to the two sides of a bet, and they are
+ * kept pale on purpose. Saturated red-and-green is the exchange-terminal
+ * reflex, and it makes a page look like a crypto dashboard rather than a
+ * market — the tint should say which side you are on, not shout it.
+ *
+ * Numbers are tabular throughout: a price that changes width as it ticks
  * is unreadable at a glance, which defeats the point of the screen.
  * ------------------------------------------------------------------ */
 
+@font-face {
+  font-family: 'Inter';
+  src: url('/fonts/inter.woff2') format('woff2');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'JetBrains Mono';
+  src: url('/fonts/jetbrains-mono.woff2') format('woff2');
+  font-weight: 100 800;
+  font-style: normal;
+  font-display: swap;
+}
+
 :root {
-  --bg: #0c0e11;
-  --surface: #12151a;
-  --surface-2: #171b21;
-  --surface-3: #1d222a;
-  --line: #232830;
-  --line-strong: #2f3641;
+  /* Lifted from polymarket.com's own computed styles, not approximated: the
+     border grey alone is painted 2,464 times on their front page, which is
+     what a systems palette looks like in practice — one line colour, three
+     text weights, and nothing else doing structural work. */
+  --bg: #ffffff;
+  --surface: #ffffff;
+  --surface-2: #fafbfb;
+  --surface-3: #f4f5f6;
+  --line: #e6e8ea;
+  --line-strong: #cacfd3;
 
-  --text: #e7eaef;
-  --text-2: #98a2b1;
-  --text-3: #626c7a;
-  --text-4: #454e5a;
+  --text: #0e0f11;
+  --text-2: #77808d;
+  --text-3: #aeb4bc;
+  --text-4: #c3c8ce;
 
-  --up: #3fbf7f;
-  --up-dim: rgba(63, 191, 127, 0.14);
-  --down: #e5484d;
-  --down-dim: rgba(229, 72, 77, 0.14);
-  --accent: #d8b26a;
-  --accent-dim: rgba(216, 178, 106, 0.15);
+  --yes: #30a159;
+  --yes-bg: #eaf6ef;
+  --yes-line: #cfe9da;
+  --no: #e23939;
+  --no-bg: #fdedec;
+  --no-line: #f7d3d1;
 
-  --sq-light: #5d6472;
-  --sq-dark: #3a414c;
-  --sq-last: rgba(216, 178, 106, 0.30);
-  --sq-check: rgba(229, 72, 77, 0.32);
+  --up: #30a159;
+  --up-dim: #eaf6ef;
+  --down: #e23939;
+  --down-dim: #fdedec;
+  --accent: #4071f3;
+  --accent-dim: #eef3fe;
 
-  --mono: ui-monospace, "SF Mono", "SFMono-Regular", "Cascadia Mono", "JetBrains Mono",
-    "Roboto Mono", Menlo, Consolas, monospace;
-  --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, "Helvetica Neue",
-    Arial, sans-serif;
+  /* One scale for every probability on the page: likely, live, unlikely. */
+  --p-high: #30a159;
+  --p-mid: #ff9900;
+  --p-low: #e23939;
 
-  --r: 3px;
-  --r-lg: 5px;
+  --sq-light: #f0f0ec;
+  --sq-dark: #b6b7b0;
+  --sq-last: rgba(255, 153, 0, 0.26);
+  --sq-check: rgba(226, 57, 57, 0.24);
+
+  --mono: 'JetBrains Mono', ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --sans: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+    "Helvetica Neue", Arial, sans-serif;
+  --ui: var(--sans);
+
+  --r: 10px;
+  --r-lg: 16px;
+  --r-pill: 999px;
+  --shadow: 0 8px 16px rgba(0, 0, 0, 0.04);
 }
 
 * { box-sizing: border-box; }
@@ -51,123 +93,361 @@ body {
   font: 13px/1.45 var(--sans);
   -webkit-font-smoothing: antialiased;
   font-variant-numeric: tabular-nums;
+  letter-spacing: -0.09px;
+  /* Half of "the Inter look" is this line: the cv** alternates are what turn
+     Inter's default humanist quirks into the flat grotesque everyone means
+     when they say a page looks like Linear or Polymarket. Their exact set. */
+  font-feature-settings: "liga" 1, "calt" 1, "cv01" 1, "cv02" 1, "cv03" 1,
+    "cv04" 1, "cv09" 0, "cv11" 1, "cv15" 1;
 }
 
 button { font: inherit; color: inherit; background: none; border: none; cursor: pointer; }
 h1, h2, h3, p, ol, ul { margin: 0; padding: 0; list-style: none; }
 
-::selection { background: var(--accent-dim); }
+::selection { background: #e6e6e2; }
 
 /* ------------------------------------------------------------------ *
  * Shell
  * ------------------------------------------------------------------ */
 
+/*
+ * One screen, never scrolled. The board sets the height and the two books
+ * are laid out to end where it ends — the previous build let the centre run
+ * far past the rails, which is what made the page need scrolling and the
+ * columns look unrelated to each other.
+ */
 .app {
-  min-height: 100%;
+  height: 100vh;
   display: flex;
   flex-direction: column;
+  overflow: hidden;
 }
+
+/* ------------------------------------------------------------------ *
+ * Header, after Polymarket's main nav
+ *
+ * Solid white, no blur — Apple frosts because content scrolls under the
+ * bar, and here nothing does. The rule underneath is drawn the way they
+ * draw it, as a positioned 1px block rather than a border, so it sits at
+ * full alpha and never doubles with a neighbouring edge.
+ *
+ * Everything is 14px at -0.09px tracking. That negative tracking on Inter
+ * is doing more work than any single colour in this file.
+ * ------------------------------------------------------------------ */
 
 .topbar {
-  display: grid;
-  grid-template-columns: auto 1fr auto;
-  align-items: center;
-  gap: 24px;
-  padding: 0 20px;
-  height: 46px;
-  border-bottom: 1px solid var(--line);
-  background: var(--surface);
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  font: 400 14px/20px var(--sans);
+  letter-spacing: -0.09px;
+  color: var(--text);
 }
 
-.brand { display: flex; align-items: baseline; gap: 9px; }
+.topbar__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  width: 100%;
+  max-width: 1350px;
+  margin-inline: auto;
+  min-height: 68px;
+  padding: 12px 24px 8px;
+}
+
+/* Their category strip: 48px, horizontally scrolling, no visible scrollbar. */
+.topbar__cats {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  max-width: 1350px;
+  margin-inline: auto;
+  height: 48px;
+  padding-inline: 24px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.topbar__cats::-webkit-scrollbar { display: none; }
+
+.cat {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  padding: 4px 10px;
+  border-radius: 9.2px;
+  font: 600 14px/20px var(--sans);
+  letter-spacing: -0.09px;
+  color: var(--text-2);
+  transition: color 150ms, background-color 150ms;
+}
+.cat:hover { color: var(--text-3); }
+.cat--on { color: var(--text); background: var(--surface-3); }
+.cat--soon { color: var(--text-3); }
+.cat--soon:hover { color: var(--text-2); }
+.cat__count { font: 500 12px var(--mono); color: var(--text-3); }
+
+/* Search, to their measurements. */
+.search {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+  max-width: 600px;
+}
+
+.search__icon {
+  position: absolute;
+  left: 14px;
+  color: var(--text-2);
+  pointer-events: none;
+}
+
+.search__input {
+  width: 100%;
+  height: 40px;
+  border-radius: 9.2px;
+  background: var(--surface-3);
+  border: 1px solid transparent;
+  color: var(--text);
+  font: 400 14px/20px var(--sans);
+  letter-spacing: -0.09px;
+  padding: 4px 34px 4px 44px;
+  outline: none;
+  transition: box-shadow 200ms, background-color 120ms;
+}
+.search__input::placeholder { color: var(--text-2); }
+.search__input:focus { box-shadow: 0 0 0 2px color-mix(in oklab, var(--accent) 35%, transparent); }
+
+.search__clear {
+  position: absolute;
+  right: 12px;
+  width: 20px; height: 20px;
+  border-radius: 50%;
+  color: var(--text-2);
+  font-size: 16px;
+  line-height: 1;
+}
+.search__clear:hover { color: var(--text); background: var(--line); }
+
+.topbar::after {
+  /* One rule under the whole bar, however many rows it has. */
+  content: "";
+  position: absolute;
+  bottom: 0; left: 0; right: 0;
+  height: 1px;
+  background: var(--line);
+  pointer-events: none;
+}
+
+.brand { display: flex; align-items: center; gap: 9px; flex: none; padding-inline: 2px; }
 
 .brand__mark {
-  width: 9px; height: 9px;
-  align-self: center;
-  background: var(--accent);
+  width: 11px; height: 11px;
+  background: var(--text);
   /* A pawn's silhouette, reduced until only the stance is left. */
   clip-path: polygon(50% 0, 78% 30%, 66% 46%, 88% 100%, 12% 100%, 34% 46%, 22% 30%);
 }
 
-.brand__name { font-weight: 650; letter-spacing: 0.14em; font-size: 13px; }
-.brand__tag { color: var(--text-3); font-size: 11px; letter-spacing: 0.02em; }
+.brand__name {
+  font-size: 20px;
+  line-height: 24px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--text);
+}
 
-.picker { display: flex; align-items: center; gap: 8px; justify-self: start; }
-.picker__label { color: var(--text-3); font-size: 10px; letter-spacing: 0.12em; text-transform: uppercase; }
+/* The game picker takes the slot and the styling of their search field. */
+.picker { display: flex; align-items: center; flex: 1; justify-content: center; min-width: 0; }
+.picker__label { display: none; }
 
 .picker__select {
   appearance: none;
-  background: var(--surface-2);
-  border: 1px solid var(--line);
-  border-radius: var(--r);
+  width: 100%;
+  max-width: 520px;
+  height: 40px;
+  border-radius: 9.2px;
+  background-color: var(--surface-3);
+  border: 1px solid transparent;
   color: var(--text);
-  font: 12px var(--sans);
-  padding: 5px 26px 5px 9px;
-  min-width: 340px;
-  background-image: linear-gradient(45deg, transparent 50%, var(--text-3) 50%),
-    linear-gradient(135deg, var(--text-3) 50%, transparent 50%);
-  background-position: calc(100% - 14px) 12px, calc(100% - 10px) 12px;
+  font: 400 14px/20px var(--sans);
+  letter-spacing: -0.09px;
+  padding: 4px 34px 4px 14px;
+  cursor: pointer;
+  background-image: linear-gradient(45deg, transparent 50%, var(--text-2) 50%),
+    linear-gradient(135deg, var(--text-2) 50%, transparent 50%);
+  background-position: calc(100% - 18px) 18px, calc(100% - 14px) 18px;
   background-size: 4px 4px, 4px 4px;
   background-repeat: no-repeat;
+  transition: background-color 120ms ease-out;
 }
-.picker__select:hover { border-color: var(--line-strong); }
-.picker__select:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
+.picker__select:hover { background-color: #eef0f1; }
+.picker__select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
-.topbar__state { display: flex; align-items: center; gap: 18px; }
+.topbar__state { display: flex; align-items: center; gap: 14px; flex: none; }
+
+/* Their button metrics exactly: 32px tall, 10px radius — deliberately not
+   the token radius — and width from content rather than fixed padding. */
+.topbar .ghost {
+  height: 32px;
+  padding-inline: 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text);
+  font: 600 14px/16px var(--sans);
+  letter-spacing: -0.09px;
+  transition: background-color 120ms ease-out, border-color 120ms ease-out;
+}
+.topbar .ghost:hover { background: var(--surface-3); }
+.topbar .ghost:active { scale: 0.98; }
 
 .badge {
-  font: 10px var(--mono);
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  padding: 3px 7px;
-  border-radius: var(--r);
-  border: 1px solid var(--line-strong);
+  font: 500 13px/16px var(--sans);
+  letter-spacing: -0.1px;
   color: var(--text-2);
 }
-.badge--live { color: var(--up); border-color: rgba(63, 191, 127, 0.35); background: var(--up-dim); }
-.badge--replay { color: var(--accent); border-color: rgba(216, 178, 106, 0.35); background: var(--accent-dim); }
-.badge--error, .badge--ended { color: var(--text-3); }
+.badge--live { color: var(--p-high); }
+.badge--live::before {
+  content: "";
+  display: inline-block;
+  width: 6px; height: 6px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  vertical-align: 1px;
+}
 
-.wallet { display: flex; flex-direction: column; align-items: flex-end; line-height: 1.2; }
-.wallet__label { font-size: 9px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--text-4); }
-.wallet__value { font: 13px var(--mono); }
+.wallet { display: flex; align-items: baseline; gap: 6px; }
+.wallet__label { color: var(--text-2); font-size: 13px; letter-spacing: -0.1px; }
+.wallet__value { font: 14px var(--mono); color: var(--text); letter-spacing: -0.09px; }
+
+@media (max-width: 1023px) {
+  .topbar { min-height: 56px; padding: 12px 16px 4px; }
+  .picker__select { max-width: none; }
+}
 
 .notice {
   padding: 5px 20px;
   background: var(--accent-dim);
-  border-bottom: 1px solid rgba(216, 178, 106, 0.25);
-  color: #e8d5ab;
+  border-bottom: 1px solid var(--line);
+  color: var(--text-2);
   font-size: 12px;
 }
 .notice strong { color: var(--accent); font-weight: 600; }
 
 /* ------------------------------------------------------------------ *
- * Stage — board left, markets right
+ * Stage — White left, board centre, Black right
  * ------------------------------------------------------------------ */
 
+/*
+ * The board is the axis and each player owns the side they sit on: White's
+ * book to the left, Black's to the right, so a glance at either rail is a
+ * glance at one player's next move. The centre column carries the game and
+ * the one market that belongs to the position rather than to a player.
+ */
 .stage {
+  position: relative;
+  z-index: 1;
   flex: 1;
+  min-height: 0;
   display: grid;
-  grid-template-columns: minmax(460px, 620px) minmax(430px, 1fr);
-  gap: 0;
-  align-items: start;
+  grid-template-columns: minmax(250px, 1fr) minmax(300px, 1.9fr) minmax(250px, 1fr);
+  gap: 26px;
+  align-items: stretch;
+  padding: 14px 20px 16px;
+  overflow: hidden;
 }
 
-.stage__game {
-  position: sticky;
-  top: 0;
-  padding: 12px 16px 18px;
-  border-right: 1px solid var(--line);
-  min-height: calc(100vh - 46px);
-}
-
-.stage__rail {
-  padding: 12px 16px 32px;
+.stage__centre {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  max-width: 760px;
+  min-width: 0;
+  min-height: 0;
 }
+
+.rail {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 18px;
+  min-width: 0;
+  min-height: 0;
+}
+
+/*
+ * The last market in a rail is pushed to the foot of the column, so a book
+ * ends level with the bottom of the board instead of trailing off against
+ * it. Stretching the rows to fill instead would have given each tile a
+ * couple of hundred pixels of air, which reads as a layout bug rather than
+ * as breathing room.
+ */
+
+
+.rail__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 0 2px 8px;
+  border-bottom: 1px solid var(--line);
+  min-width: 0;
+}
+
+.rail__who { display: flex; align-items: baseline; gap: 7px; min-width: 0; }
+.rail__meta { display: flex; align-items: center; gap: 8px; flex: none; }
+
+.rail__material { font: 11px var(--mono); color: var(--text-3); }
+
+.rail__clock {
+  font: 14px var(--mono);
+  color: var(--text-3);
+  padding: 2px 7px;
+  border-radius: var(--r);
+}
+.rail__head--on .rail__clock { color: var(--text); background: var(--surface-3); }
+.rail__clock--low { color: var(--no); }
+
+.rail__dot {
+  width: 10px; height: 10px; flex: none;
+  border-radius: 50%;
+  border: 1px solid var(--line-strong);
+}
+.rail__dot--w { background: #fff; border-color: var(--text-3); }
+.rail__dot--b { background: var(--text); border-color: var(--text); }
+
+.rail__name {
+  font-weight: 600;
+  font-size: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rail__rating { font: 11px var(--mono); color: var(--text-3); }
+
+.rail__turn,
+.rail__depth {
+  margin-left: auto;
+  flex: none;
+  font-size: 9.5px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  padding: 3px 8px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--line);
+}
+
+.rail__turn { color: var(--surface); background: var(--text); border-color: var(--text); }
+.rail__depth { color: var(--text-3); font-family: var(--mono); letter-spacing: 0.04em; }
+
+.rail--w .rail__name { color: var(--text); }
+.rail--b .rail__name { color: var(--text); }
 
 /* ------------------------------------------------------------------ *
  * Game panel
@@ -205,8 +485,8 @@ h1, h2, h3, p, ol, ul { margin: 0; padding: 0; list-style: none; }
 .player:last-of-type { border-bottom: none; border-top: 1px solid var(--line); }
 
 .player__dot { width: 8px; height: 8px; border-radius: 50%; border: 1px solid var(--line-strong); }
-.player__dot--w { background: #e7e3db; }
-.player__dot--b { background: #1a1e24; }
+.player__dot--w { background: #fff; border-color: var(--text-3); }
+.player__dot--b { background: var(--text); border-color: var(--text); }
 
 .player__title { color: var(--accent); font-size: 10px; font-weight: 700; margin-right: 5px; letter-spacing: 0.04em; }
 .player__name { font-weight: 550; }
@@ -228,11 +508,22 @@ h1, h2, h3, p, ol, ul { margin: 0; padding: 0; list-style: none; }
  * Board
  * ------------------------------------------------------------------ */
 
+/*
+ * The board is last in its column and pinned to the foot of it, so the line
+ * it ends on is the line all three columns end on. It is also capped well
+ * short of the space available: a board that grows to fill every pixel
+ * starves the two books beside it, and the markets are what the page is for.
+ */
 .board {
   position: relative;
-  width: 100%;
+  flex: none;
+  align-self: center;
+  /* Sized off the viewport rather than off the flex line: an aspect-ratio box
+     with no definite basis collapses, and every attempt to let flex resolve it
+     fought the square. Topbar, stage padding and the horizon card below are
+     the fixed costs subtracted here. */
+  width: min(100%, calc(100vh - 268px));
   aspect-ratio: 1;
-  margin: 8px 0;
   border: 1px solid var(--line-strong);
   border-radius: var(--r-lg);
   overflow: hidden;
@@ -299,31 +590,24 @@ h1, h2, h3, p, ol, ul { margin: 0; padding: 0; list-style: none; }
   to { transform: translate(0, 0); }
 }
 
+/* The set carries its own black and white, so there is nothing to tint. */
 .piece {
-  width: 84%;
-  height: 84%;
-  stroke-width: 1.1;
-  stroke-linejoin: round;
-  stroke-linecap: round;
+  display: block;
+  width: 88%;
+  height: 88%;
+  user-select: none;
+  -webkit-user-drag: none;
 }
-.piece--w { fill: #f4f1ea; stroke: #0a0d11; }
-.piece--b { fill: #14171c; stroke: #0a0d11; }
-.piece__detail { fill: none; stroke-width: 1.4; }
-.piece--w .piece__detail { stroke: #0a0d11; }
-.piece--b .piece__detail { stroke: #737b87; }
 
-/* In a market row the glyph is a label, not a piece in play — which side it
-   belongs to is already stated by the toggle above it — so it takes the row's
-   own ink instead of the board's black, which would vanish here. */
-.piece--glyph { width: 15px; height: 15px; flex: none; fill: var(--text-2); stroke: none; }
-.piece--glyph .piece__detail { stroke: var(--surface); stroke-width: 1.6; }
-.outcome--active .piece--glyph { fill: var(--text); }
+/* In a market cell the piece is a label rather than a piece in play. */
+.piece--glyph { width: 26px; height: 26px; flex: none; }
+
 
 /* ------------------------------------------------------------------ *
  * Move list
  * ------------------------------------------------------------------ */
 
-.moves { margin: 8px 0 0; min-height: 38px; }
+.moves { margin: 4px 0 0; max-height: 3.1em; overflow: hidden; }
 .moves__result { color: var(--accent); font-size: 12px; }
 .moves__idle { color: var(--text-4); font-size: 12px; }
 
@@ -343,138 +627,189 @@ h1, h2, h3, p, ol, ul { margin: 0; padding: 0; list-style: none; }
  * Market
  * ------------------------------------------------------------------ */
 
-.market {
-  border: 1px solid var(--line);
-  border-radius: var(--r-lg);
-  background: var(--surface);
+/* ------------------------------------------------------------------ *
+/* ------------------------------------------------------------------ *
+ * Markets
+ *
+ * A card is a question and the prices of its answers, and it is not a
+ * box: the hairline between sections is enough separation, and dropping
+ * the frames is what let the three columns end at the same height as the
+ * board instead of trailing off halfway down it.
+ * ------------------------------------------------------------------ */
+
+.market { padding: 0; }
+.market + .market { border-top: 1px solid var(--line); padding-top: 14px; }
+
+.market__question {
+  font: 600 clamp(15px, 1.2vw, 18px)/1.24 var(--sans);
+  letter-spacing: -0.018em;
+  color: var(--text);
+  margin: 0 0 12px;
 }
 
-.market__head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 8px 12px 7px;
-  border-bottom: 1px solid var(--line);
-}
+.market__void { color: var(--text-4); font-size: 12px; padding-bottom: 8px; }
 
-.market__title {
-  font-size: 10px;
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
-  color: var(--text-3);
-  font-weight: 600;
-}
-.market__question { font-size: 13.5px; font-weight: 550; margin-top: 3px; }
+/* ---- Line: the whole binary market as one bar ---- */
 
-.market__outcomes { padding: 2px 0; }
-
-.outcome {
-  display: flex;
-  align-items: stretch;
-  gap: 8px;
-  padding: 0 13px 0 0;
-  border-left: 2px solid transparent;
-}
-.outcome--active { background: var(--surface-2); border-left-color: var(--accent); }
-.outcome:hover:not(.outcome--active) { background: rgba(255, 255, 255, 0.018); }
-
-.outcome__main {
-  flex: 1;
+.line {
   display: grid;
-  grid-template-columns: 118px 1fr 40px 44px;
-  align-items: center;
-  gap: 10px;
-  padding: 4px 0 4px 10px;
-  text-align: left;
-  min-width: 0;
+  grid-template-columns: auto 1fr auto;
+  align-items: end;
+  gap: 12px;
 }
 
-.outcome__label { display: flex; align-items: center; gap: 7px; font-size: 12.5px; }
-
-.outcome__bar { height: 3px; background: var(--surface-3); border-radius: 2px; overflow: hidden; }
-.outcome__fill { display: block; height: 100%; background: var(--text-4); transition: width 220ms ease; }
-.outcome--active .outcome__fill { background: var(--accent); }
-
-.outcome__pct { font: 13px var(--mono); text-align: right; }
-
-.outcome__edge { font: 11px var(--mono); text-align: right; color: var(--text-4); }
-.outcome__edge--buy { color: var(--up); }
-.outcome__edge--sell { color: var(--down); }
-
-.outcome__quotes { display: flex; align-items: center; gap: 3px; }
-
-.quote {
-  font: 12px var(--mono);
-  width: 42px;
-  padding: 5px 0;
-  border-radius: var(--r);
-  border: 1px solid transparent;
-  text-align: center;
-}
-.quote--buy { background: var(--up-dim); color: var(--up); }
-.quote--sell { background: var(--down-dim); color: var(--down); }
-.quote:hover { border-color: currentColor; }
-
-/* ---- Detail: edge meter + book ---- */
-
-.market__detail { border-top: 1px solid var(--line); padding: 8px 12px 9px; }
-
-.market__detail-head {
+/*
+ * Yes and No, built the way Polymarket builds Up and Down: a tinted field
+ * rather than an outline. An outlined pill reads as a browser default —
+ * the border is the loudest thing about it and it carries no meaning. A
+ * 12% wash of the outcome's own colour says which side you are pressing
+ * before you read the word, and going solid on hover is the whole state
+ * change, so nothing moves and nothing flashes.
+ *
+ * The wash is mixed in oklab, which is what keeps a 12% green and a 12%
+ * red at the same perceived lightness; the same mix in sRGB gives a red
+ * that sits visibly darker than its green counterpart.
+ */
+.line__end {
   display: flex;
   align-items: baseline;
-  justify-content: space-between;
-  margin-bottom: 9px;
+  justify-content: center;
+  gap: 7px;
+  min-width: 96px;
+  padding: 11px 18px;
+  border-radius: 10px;
+  border: none;
+  font-weight: 600;
+  transition: background-color 120ms ease-out, color 120ms ease-out;
 }
-.market__detail-for {
-  display: flex; align-items: center; gap: 6px;
-  font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-3);
-}
-.market__overround { font: 10.5px var(--mono); color: var(--text-4); }
+.line__end:active { scale: 0.98; }
 
-.market__note {
-  padding: 0 12px 8px;
-  font-size: 10.5px;
-  color: var(--text-3);
-  line-height: 1.5;
-}
-.market__note strong { color: var(--text-2); font-weight: 600; }
+.line__end--yes { background: color-mix(in oklab, var(--p-high) 12%, transparent); }
+.line__end--no { background: color-mix(in oklab, var(--p-low) 12%, transparent); }
+.line__end--yes:hover { background: var(--p-high); }
+.line__end--no:hover { background: var(--p-low); }
 
-.market--empty .market__void { padding: 14px 13px; color: var(--text-4); font-size: 12px; }
+.line__word { font-size: 14px; font-weight: 600; letter-spacing: -0.09px; }
+.line__end--yes .line__word { color: var(--p-high); }
+.line__end--no .line__word { color: var(--p-low); }
+.line__end:hover .line__word { color: #fff; }
 
-/* ---- Segmented player toggle ---- */
+.line__cents { font: 12px var(--mono); opacity: 0.72; }
+.line__end--yes .line__cents { color: var(--p-high); }
+.line__end--no .line__cents { color: var(--p-low); }
+.line__end:hover .line__cents { color: #fff; opacity: 0.85; }
 
-.segmented {
-  display: flex;
-  border: 1px solid var(--line);
-  border-radius: var(--r);
-  overflow: hidden;
-  flex: none;
-}
+/*
+ * The number rides the split. Printing it at a fixed spot would leave the
+ * reader matching a figure to a bar; sitting it on the boundary means the
+ * bar *is* the number and there is nothing to cross-reference.
+ */
+.line__gauge { position: relative; padding-top: 24px; }
 
-.segmented__btn {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 5px 9px;
-  font-size: 11.5px;
-  color: var(--text-3);
-  background: var(--surface-2);
+.line__value {
+  position: absolute;
+  top: 0;
+  transform: translateX(-50%);
+  font: 600 20px/1 var(--sans);
+  letter-spacing: -0.03em;
   white-space: nowrap;
 }
-.segmented__btn + .segmented__btn { border-left: 1px solid var(--line); }
-.segmented__btn--on { background: var(--surface-3); color: var(--text); }
-.segmented__btn:hover:not(.segmented__btn--on) { color: var(--text-2); }
+.line__value em { font-style: normal; font-size: 10px; opacity: 0.5; margin-left: 1px; }
 
-.segmented__dot { width: 7px; height: 7px; border-radius: 50%; border: 1px solid var(--line-strong); }
-.segmented__dot--w { background: #e7e3db; }
-.segmented__dot--b { background: #1a1e24; }
-.segmented__turn {
-  font: 9px var(--mono);
-  letter-spacing: 0.06em;
-  color: var(--accent);
-  text-transform: uppercase;
+.pct--high, .line__value--high { color: var(--p-high); }
+.pct--mid, .line__value--mid { color: var(--p-mid); }
+.pct--low, .line__value--low { color: var(--p-low); }
+
+.line__track {
+  display: block;
+  width: 100%;
+  height: 8px;
+  border-radius: var(--r-pill);
+  background: var(--surface-3);
+  overflow: hidden;
 }
+
+.line__fill {
+  display: block;
+  height: 100%;
+  border-radius: var(--r-pill);
+  transition: width 260ms cubic-bezier(0.22, 0.61, 0.36, 1);
+}
+.line__fill--high { background: var(--p-high); }
+.line__fill--mid { background: var(--p-mid); }
+.line__fill--low { background: var(--p-low); }
+
+/* ---- Dials: one ring per outcome ---- */
+
+.dials {
+  display: grid;
+  grid-template-columns: repeat(var(--cols, 2), 1fr);
+  gap: 6px;
+}
+
+.tile { min-width: 0; }
+
+.tile__face {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 7px;
+  padding: 9px 4px 10px;
+  border-radius: var(--r-lg);
+  transition: background 120ms ease;
+}
+.tile__face:hover:not(:disabled) { background: var(--surface-2); }
+.tile__face:disabled { cursor: default; }
+
+.tile__label { display: flex; flex-direction: column; align-items: center; gap: 2px; }
+
+.tile__pct { font: 600 17px/1 var(--sans); letter-spacing: -0.035em; }
+.tile__pct em,
+.dial__pct em { font-style: normal; font-size: 10px; opacity: 0.55; margin-left: 1px; }
+
+.tile__name {
+  font-size: 9.5px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--text-3);
+  white-space: nowrap;
+}
+
+/* A piece with no legal move is a fact about the position, not a price. */
+.tile--dead { opacity: 0.3; }
+
+/*
+ * A ring, not a bar. Six bars down a column share a left edge and read as one
+ * chart, which buries the small ones; six rings are six objects, each closed
+ * around its own share, and the middle is free for the piece being priced.
+ */
+.dial { position: relative; display: block; width: 62px; height: 62px; flex: none; }
+
+.dial__svg { display: block; width: 100%; height: 100%; transform: rotate(-90deg); }
+.dial__track { fill: none; stroke: var(--surface-3); stroke-width: 5; }
+.dial__arc {
+  fill: none;
+  stroke: var(--text-3);
+  stroke-width: 5;
+  stroke-linecap: round;
+  transition: stroke-dasharray 300ms cubic-bezier(0.22, 0.61, 0.36, 1);
+}
+
+.dial__arc--high { stroke: var(--p-high); }
+.dial__arc--mid { stroke: var(--p-mid); }
+.dial__arc--low { stroke: var(--p-low); }
+
+.dial__centre {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.dial__pct { font: 600 16px/1 var(--sans); letter-spacing: -0.035em; }
+
 
 /* ------------------------------------------------------------------ *
  * Edge meter — the "перевес"
@@ -587,7 +922,15 @@ h1, h2, h3, p, ol, ul { margin: 0; padding: 0; list-style: none; }
  * Positions
  * ------------------------------------------------------------------ */
 
-.positions { border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); }
+/* Open positions live in a strip at the foot of the screen so they never
+   push the board or either book out of view. */
+.positions {
+  flex: none;
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+  max-height: 128px;
+  overflow-y: auto;
+}
 
 .positions__head {
   display: flex;
@@ -682,3 +1025,229 @@ h1, h2, h3, p, ol, ul { margin: 0; padding: 0; list-style: none; }
 .settled__label { font-family: var(--sans); color: var(--text-2); }
 .settled__reason { color: var(--text-4); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .settled .position__pnl { text-align: right; }
+
+/* ------------------------------------------------------------------ *
+ * Narrower screens
+ *
+ * The three-column reading — White, board, Black — only works while all
+ * three fit without the board shrinking past legibility. Below that the
+ * board goes on top at full width and the two books sit side by side
+ * under it, which keeps the left/right ownership intact; below *that*
+ * they stack, and the rail heading is the only thing saying whose book
+ * you are looking at, which is why it repeats the player's name.
+ * ------------------------------------------------------------------ */
+
+@media (max-width: 1080px) {
+  /* Three columns no longer fit, so the one-screen rule is dropped rather
+     than enforced on top of a layout that cannot honour it. */
+  .app { height: auto; min-height: 100vh; overflow: visible; }
+  .stage {
+    grid-template-columns: 1fr 1fr;
+    align-items: start;
+    overflow: visible;
+    padding-bottom: 28px;
+  }
+  .stage__centre { grid-column: 1 / -1; order: -1; align-items: center; }
+  /* Stacked, the board leads its column again. */
+  .board { order: -1; flex: none; width: 100%; max-width: 520px; max-height: none; margin-top: 0; }
+  .moves { max-height: none; }
+  .positions { max-height: none; }
+}
+
+@media (max-width: 700px) {
+  .stage {
+    grid-template-columns: 1fr;
+    gap: 18px;
+    padding: 12px 14px 28px;
+  }
+  /* Apple's own compact rule: the bar keeps its height and the middle of it
+     gives way, rather than stacking into three rows. */
+  .topbar { gap: 12px; padding-inline: 14px; }
+  .picker__label { display: none; }
+  .picker__select { max-width: 40vw; }
+  .topbar__state { gap: 12px; }
+  /* Keep the balance, drop the exposure: nth-of-type counts every span here. */
+  .wallet:last-of-type { display: none; }
+}
+
+/* ------------------------------------------------------------------ *
+ * Lobby
+ *
+ * The index of everything tradeable. Polymarket's own measurements: a
+ * 1350px track, 24px gutters, a 48px category strip, and cards that are
+ * held together by a hairline and spacing rather than by a panel.
+ * ------------------------------------------------------------------ */
+
+.app--lobby { height: auto; min-height: 100vh; overflow: visible; }
+
+.lobby {
+  width: 100%;
+  max-width: 1350px;
+  margin-inline: auto;
+  padding: 0 24px 48px;
+}
+
+.tabs {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 48px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.tabs::-webkit-scrollbar { display: none; }
+
+.tab {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  padding: 4px 10px;
+  border-radius: 9.2px;
+  font: 600 14px/20px var(--sans);
+  letter-spacing: -0.09px;
+  text-transform: capitalize;
+  color: var(--text-2);
+  transition: color 150ms, background-color 150ms;
+}
+.tab:hover { color: var(--text-3); }
+.tab--on { color: var(--text); background: var(--surface-3); }
+
+.tab__count { font: 500 12px var(--mono); color: var(--text-3); }
+.tab--on .tab__count { color: var(--text-2); }
+
+.lobby__notice {
+  padding: 10px 0 14px;
+  font-size: 13px;
+  color: var(--text-2);
+}
+.lobby__notice strong { color: var(--text); font-weight: 600; }
+
+.lobby__empty { padding: 48px 0; color: var(--text-2); font-size: 14px; }
+
+.cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 12px;
+  padding-top: 4px;
+}
+
+.card {
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  transition: border-color 120ms ease-out;
+}
+.card:hover { border-color: var(--line-strong); }
+
+.card__face {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  text-align: left;
+}
+
+.card__head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+
+.card__speed {
+  font: 600 12px/16px var(--sans);
+  letter-spacing: -0.1px;
+  text-transform: capitalize;
+  color: var(--text-2);
+}
+
+.card__state { font: 500 12px/16px var(--sans); color: var(--text-3); }
+.card__state--live { color: var(--p-high); }
+.card__state--live::before {
+  content: "";
+  display: inline-block;
+  width: 5px; height: 5px;
+  margin-right: 5px;
+  border-radius: 50%;
+  background: currentColor;
+  vertical-align: 1px;
+}
+
+.card__title {
+  font: 600 16px/20px var(--sans);
+  letter-spacing: -0.18px;
+  color: var(--text);
+}
+.card__title em { font-style: normal; font-weight: 400; color: var(--text-3); }
+
+.card__rows { display: flex; flex-direction: column; gap: 7px; }
+
+.row {
+  display: grid;
+  grid-template-columns: 1fr 72px auto;
+  align-items: center;
+  gap: 10px;
+}
+
+.row__name {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 13px;
+  letter-spacing: -0.1px;
+  color: var(--text-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.row__rating { font: 11px var(--mono); color: var(--text-3); }
+
+.row__track {
+  height: 4px;
+  border-radius: var(--r-pill);
+  background: var(--surface-3);
+  overflow: hidden;
+}
+.row__fill {
+  display: block;
+  height: 100%;
+  border-radius: var(--r-pill);
+  background: var(--text-3);
+  transition: width 260ms cubic-bezier(0.22, 0.61, 0.36, 1);
+}
+.row__fill--high { background: var(--p-high); }
+.row__fill--mid { background: var(--p-mid); }
+.row__fill--low { background: var(--p-low); }
+
+.row__pct { font: 600 14px/1 var(--sans); letter-spacing: -0.03em; min-width: 34px; text-align: right; }
+.row__pct em { font-style: normal; font-size: 10px; color: var(--text-4); margin-left: 1px; }
+
+.filters { display: flex; align-items: center; gap: 8px; padding: 2px 0 14px; }
+
+.select {
+  appearance: none;
+  height: 32px;
+  padding: 0 30px 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background-color: var(--surface);
+  color: var(--text);
+  font: 600 13px/16px var(--sans);
+  letter-spacing: -0.1px;
+  cursor: pointer;
+  background-image: linear-gradient(45deg, transparent 50%, var(--text-2) 50%),
+    linear-gradient(135deg, var(--text-2) 50%, transparent 50%);
+  background-position: calc(100% - 16px) 14px, calc(100% - 12px) 14px;
+  background-size: 4px 4px, 4px 4px;
+  background-repeat: no-repeat;
+  transition: border-color 120ms ease-out;
+}
+.select:hover { border-color: var(--line-strong); }
+
+.filters__count { margin-left: auto; font: 12px var(--mono); color: var(--text-3); }
+
+/* Position-level markets share one band under the board. Stacking them cost
+   the board 150px of height, which it cannot spare on a one-screen layout. */
+.strip { display: flex; align-items: flex-start; gap: 26px; min-width: 0; }
+.strip > .market { flex: 1; min-width: 0; padding: 0; }
+.strip > .market + .market { border-top: none; padding-top: 0; }
+
+/* The header middle changes per route; on a game it carries the flip control. */
+.topbar__mid { display: flex; align-items: center; justify-content: center; flex: 1; min-width: 0; }

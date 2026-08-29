@@ -42,6 +42,41 @@ function normalisePlayer(p) {
 }
 
 /**
+ * Both sides of several games in one request. `/api/tv/channels` only names the
+ * featured player, so the lobby asks the bulk export for the opponent and the
+ * speed. Returns `Map<gameId, { speed, white, black }>`; ids lichess declines to
+ * return are simply missing from the map, and callers must cope with that.
+ */
+export async function gamesByIds(ids) {
+  if (!ids.length) return new Map()
+  // Everything but the player block is dead weight here — ask for none of it.
+  const query = 'moves=false&pgnInJson=false&tags=false&clocks=false&evals=false&opening=false'
+  const res = await fetch(`${LICHESS}/api/games/export/_ids?${query}`, {
+    method: 'POST',
+    headers: { ...headers(), 'Content-Type': 'text/plain' },
+    body: ids.join(','),
+    signal: AbortSignal.timeout(8_000),
+  }).catch((err) => {
+    throw new LichessUnreachable(err.message)
+  })
+  if (!res.ok || !res.body) throw new LichessUnreachable(`bulk export responded ${res.status}`)
+
+  const byId = new Map()
+  // A stream cut short by the timeout still leaves the lines we already parsed,
+  // so a partial answer beats no answer at all.
+  await readNdjson(res, (game) => {
+    if (!game?.id) return
+    const players = game.players || {}
+    byId.set(game.id, {
+      speed: game.speed || null,
+      white: normalisePlayer(players.white),
+      black: normalisePlayer(players.black),
+    })
+  }).catch(() => {})
+  return byId
+}
+
+/**
  * Stream one ongoing game. Calls `onEvent({type, payload})` with the same
  * envelope the demo replay produces, so the client has a single code path.
  */

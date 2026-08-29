@@ -1,12 +1,23 @@
 import { useEffect, useState } from 'react'
 
+export interface Player {
+  name: string
+  title: string | null
+  rating: number | null
+}
+
 export interface LiveGame {
   id: string
   channel: string
+  /** The player lichess features on that TV channel. */
   name: string
   title: string | null
   rating: number | null
   color: string
+  /** Present once the server has enriched the entry; absent if that failed. */
+  speed?: string | null
+  white?: Player | null
+  black?: Player | null
 }
 
 export interface DemoGame {
@@ -14,8 +25,8 @@ export interface DemoGame {
   name: string
   event: string
   speed: string
-  white: { name: string; title: string | null; rating: number | null }
-  black: { name: string; title: string | null; rating: number | null }
+  white: Player
+  black: Player
 }
 
 export interface Lobby {
