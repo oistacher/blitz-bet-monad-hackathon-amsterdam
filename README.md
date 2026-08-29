@@ -73,7 +73,7 @@ npm run build && npm start   # everything on http://localhost:8787
 | `DEMO_TICK_MS` | `4200` | Seconds per move in replay mode |
 | `VITE_MARKET_ADDRESS` | deployed vault | ParimutuelMarket address the browser signs against |
 | `VITE_MONAD_RPC_URL` | `https://testnet-rpc.monad.xyz` | Public RPC for read-only calls |
-| `VITE_STAKE_WEI` | `1000000000000000` | Wei staked per fill from a connected wallet |
+| `VITE_STAKE_WEI` | `100000000000000` | Wei staked per fill (0.0001 MON — kept tiny on purpose) |
 | `ONCHAIN_API` | `0` | `1` mounts the old custodial `/api/onchain/*` fallback |
 
 ### When lichess.org is not reachable

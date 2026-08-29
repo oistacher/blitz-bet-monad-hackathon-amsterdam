@@ -14,8 +14,10 @@ import type { Claim } from './settlement'
  */
 
 export const MONAD_CHAIN_ID = 10143
-/** The wallet stakes its own wei, not the house's — override via VITE_STAKE_WEI. */
-export const STAKE_WEI = BigInt(String(import.meta.env.VITE_STAKE_WEI ?? '1000000000000000'))
+/** The wallet stakes its own wei, not the house's — override via VITE_STAKE_WEI.
+    Default 0.0001 MON: dirt cheap on purpose, so a demo wallet lasts thousands
+    of bets and the on-chain mirror never becomes the thing that says no. */
+export const STAKE_WEI = BigInt(String(import.meta.env.VITE_STAKE_WEI ?? '100000000000000'))
 export const OUTCOME_YES = 1
 export const OUTCOME_NO = 2
 

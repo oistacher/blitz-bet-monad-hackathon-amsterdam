@@ -121,11 +121,19 @@ export function WalletPill({ claimable, onClaimed }: WalletPillProps) {
           wrong chain
         </button>
       ) : (
-        <span className="chain__id" title={`${wallet.account} on Monad testnet ${MONAD_CHAIN_ID}`}>
-          <span className="chain__dot" aria-hidden="true" />
-          {short(wallet.account)}
-          {mon !== null && <span className="chain__mon">{mon} MON</span>}
-        </span>
+        <>
+          <span className="chain__id" title={`${wallet.account} on Monad testnet ${MONAD_CHAIN_ID}`}>
+            <span className="chain__dot" aria-hidden="true" />
+            {short(wallet.account)}
+          </span>
+          {/* The one balance the app shows: the wallet's own MON, live. */}
+          {mon !== null && (
+            <span className="wallet">
+              <span className="wallet__label">balance</span>
+              <span className="wallet__value">{mon} MON</span>
+            </span>
+          )}
+        </>
       )}
       {claimable.length > 0 && (
         <button

@@ -33,7 +33,10 @@ export interface Portfolio {
   positions: Position[]
 }
 
-export const STARTING_CASH = 1000_00 // cents
+// The paper till is bookkeeping, not a product number: the header shows the
+// wallet's real MON instead, so this just has to be deep enough that a demo
+// never hits "insufficient cash" on a fill.
+export const STARTING_CASH = 1_000_000_00 // cents
 
 export const emptyPortfolio = (): Portfolio => ({ cash: STARTING_CASH, positions: [] })
 

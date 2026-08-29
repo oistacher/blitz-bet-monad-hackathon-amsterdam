@@ -71,10 +71,6 @@ export function Header({ portfolio, stake, onHome, search, categories, chain, ch
           {search && children}
           {chain}
           <span className="wallet">
-            <span className="wallet__label">balance</span>
-            <span className="wallet__value">${(portfolio.cash / 100).toFixed(2)}</span>
-          </span>
-          <span className="wallet">
             <span className="wallet__label">at risk</span>
             <span className="wallet__value">${(exposure(portfolio) / 100).toFixed(2)}</span>
           </span>
