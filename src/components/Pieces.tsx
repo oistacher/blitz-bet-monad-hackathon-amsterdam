@@ -37,7 +37,7 @@ export function Piece({ type, color, className }: PieceProps) {
   )
 }
 
-/** The same piece at label size, for market rows and the move list. */
+/** The same piece at label size, for market cells and the move list. */
 export function PieceGlyph({ type, color = 'w' }: { type: PieceSymbol; color?: 'w' | 'b' }) {
   return (
     <img

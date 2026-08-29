@@ -1,352 +1,183 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Chess, type PieceSymbol } from 'chess.js'
 import { Board, materialBalance } from './components/Board'
+import { Header, type Category } from './components/Header'
+import { Lobby, type LobbyBet } from './components/Lobby'
 import { Market } from './components/Market'
 import { PieceGlyph } from './components/Pieces'
-import { GamePanel } from './components/GamePanel'
-import { GamePicker } from './components/GamePicker'
 import { Positions } from './components/Positions'
-import { OnchainBar, type ClaimableMarket } from './components/OnchainBar'
-import { useGameStream } from './hooks/useGameStream'
+import { Result } from './components/Result'
+import { formatClock, useTickingClock } from './hooks/useClock'
+import { useGameStream, type GameState } from './hooks/useGameStream'
 import { useLobby } from './hooks/useLobby'
 import { usePricing } from './hooks/usePricing'
+import { parseGamePath, streamPathFor, useRoute } from './hooks/useRoute'
 
-import { HORIZON_BUCKETS, HORIZON_PLIES, horizonStdError } from './lib/markets'
-import type { ChainTradeRequest } from './lib/chain'
-import {
-  OUTCOME_NO,
-  OUTCOME_YES,
-  STAKE_WEI,
-  deriveMarketId,
-  enqueueCancel,
-  enqueueResolve,
-  placeViaWalletOracle,
-  useWallet,
-} from './lib/wallet'
-import { emptyPortfolio, exposure, trade, type Portfolio } from './lib/portfolio'
-import { settlesAtPly } from './lib/settlement'
-import { settleAll, type Claim, type Settled } from './lib/settlement'
+import { HORIZON_BUCKETS, type ColorMarkets } from './lib/markets'
+import { winnerMarket } from './lib/winner'
+import { emptyPortfolio, sharesForStake, trade, type Portfolio } from './lib/portfolio'
+import { settleAll, voidOpen, type Claim, type Settled } from './lib/settlement'
 import type { Book } from './lib/book'
 import type { Outcome } from './lib/markets'
 
-const DEFAULT_TICKET = 100 // shares
+const DEFAULT_STAKE = 10_00 // cents on every click, until the bar says otherwise
 
 /** What a click on this outcome is actually a bet on. */
-function claimFor(marketId: string, outcome: Outcome, pieceSide: 'w' | 'b'): Claim | null {
-  if (marketId === 'capture') return { kind: 'capture', want: outcome.id === 'capture-yes' }
-  if (marketId === 'piece') {
-    return { kind: 'piece', want: String(outcome.meta?.piece ?? 'p'), color: pieceSide }
+function claimFor(marketId: string, outcome: Outcome): Claim | null {
+  const color = (outcome.meta?.color as 'w' | 'b') ?? 'w'
+  const want = outcome.meta?.want === true
+  if (marketId === 'winner') {
+    return { kind: 'winner', want: (outcome.meta?.winner as 'w' | 'b' | 'draw') ?? 'draw' }
+  }
+  if (marketId.startsWith('capture')) return { kind: 'capture', want, color }
+  if (marketId.startsWith('blunder')) return { kind: 'blunder', want, color }
+  if (marketId.startsWith('piece')) {
+    return { kind: 'piece', want: String(outcome.meta?.piece ?? 'p'), color }
   }
   const bucket = HORIZON_BUCKETS.find((b) => b.id === outcome.id)
   return bucket ? { kind: 'horizon', from: bucket.from, to: bucket.to } : null
 }
 
-/**
- * Wallet mirror of one fill: the browser is the oracle, so it creates the
- * market itself (no /prepare round-trip) and then signs placeBet with its own
- * stake. Errors are logged, never surfaced into the trade path.
- */
-async function walletExportTrade(req: ChainTradeRequest, outcome: number): Promise<void> {
-  try {
-    const hash = await placeViaWalletOracle(req, outcome, STAKE_WEI)
-    if (hash) console.info(`[wallet] staked ${outcome === OUTCOME_YES ? 'YES' : 'NO'} · tx ${hash}`)
-  } catch (err) {
-    console.warn('wallet stake failed', err)
-  }
+/** One click on a price, from wherever on the app it was clicked. */
+export interface BetRequest {
+  gameId: string
+  gameLabel: string
+  marketId: string
+  outcome: Outcome
+  side: 'buy' | 'sell'
+  book: Book
+  ply: number
+  /** 1 when the market is on the move about to be played, 2 when on the reply. */
+  depth: 1 | 2
 }
 
 export function App() {
+  const route = useRoute()
   const lobby = useLobby()
-  const [path, setPath] = useState<string | null>(null)
-  const [orientation, setOrientation] = useState<'w' | 'b'>('w')
-  const [pieceFor, setPieceFor] = useState<'w' | 'b' | null>(null)
   const [portfolio, setPortfolio] = useState<Portfolio>(emptyPortfolio)
-  const [hovered, setHovered] = useState<string[] | null>(null)
+  const [orientation, setOrientation] = useState<'w' | 'b'>('w')
   const [toast, setToast] = useState<string | null>(null)
   const [settled, setSettled] = useState<Settled[]>([])
+  const [query, setQuery] = useState('')
+  const [sport, setSport] = useState('chess')
+  const [stake, setStake] = useState(DEFAULT_STAKE)
 
-  // Default to the first thing the lobby offers: a live game if lichess is
-  // reachable, otherwise a bundled one.
-  const resolvedPath = useMemo(() => {
-    if (path) return path
-    if (lobby.loading) return null
-    if (lobby.live.length > 0) return `/api/stream/game/${lobby.live[0].id}`
-    if (lobby.demo.length > 0) return `/api/stream/demo/${lobby.demo[0].id}`
-    return null
-  }, [path, lobby])
+  const target = parseGamePath(route.path)
 
-  const game = useGameStream(resolvedPath)
-  const turn = useMemo(() => {
-    try { return new Chess(game.fen).turn() } catch { return 'w' as const }
-  }, [game.fen])
+  // Only chess has a feed behind it. The rest are listed rather than hidden
+  // because an empty shelf is information — it says what this is going to be,
+  // and it is honest about what is not there yet.
+  const categories: Category[] = [
+    { id: 'chess', label: 'Chess', count: lobby.live.length + lobby.demo.length },
+    { id: 'cs2', label: 'CS2', count: null },
+    { id: 'dota2', label: 'Dota 2', count: null },
+    { id: 'soccer', label: 'Soccer', count: null },
+    { id: 'lol', label: 'LoL', count: null },
+  ]
 
-  // The piece market follows whoever is to move until you pin a side yourself.
-  const pieceSide = pieceFor ?? turn
-  const pricing = usePricing(game.fen, game.ply, pieceSide)
-
-  const epoch = `${game.meta?.id ?? 'none'}:${game.ply}`
-
-  // Mirror of the live portfolio for side effects (chain export, settle) —
-  // these must run outside any setState updater, which StrictMode invokes twice.
-  const portfolioRef = useRef(portfolio)
-  useEffect(() => { portfolioRef.current = portfolio }, [portfolio])
-
-  // Settled positions whose vault market still owes the wallet a payout.
-  const [claimable, setClaimable] = useState<ClaimableMarket[]>([])
-
-  // Wallet mode is the only chain mode: a connected MetaMask is the oracle, so
-  // every paper fill mirrors to the vault only when a wallet is joined.
-  const wallet = useWallet()
-
-  const onTrade = useCallback(
-    ({ marketId, outcome, side, book }: { marketId: string; outcome: Outcome; side: 'buy' | 'sell'; book: Book }) => {
-      const claim = claimFor(marketId, outcome, pieceSide)
+  /**
+   * Take the bet. One path for the index and the game page both, because the
+   * ticket, the fill and the receipt are the same three things in either place
+   * — the only difference is how much of the board the price was read off.
+   */
+  const placeBet = useCallback(
+    (req: BetRequest) => {
+      const claim = claimFor(req.marketId, req.outcome)
       if (!claim) return
-      const depth = marketId === 'piece' ? pricing.pieceDepth : 1
-      const result = trade(portfolioRef.current, book, {
-        marketId,
-        outcomeId: outcome.id,
-        label: outcome.label,
-        side,
-        shares: DEFAULT_TICKET,
-        ply: game.ply,
+      // Read the book, write the receipt, then set state — rather than doing all
+      // three inside a setState updater. React is entitled to run an updater
+      // twice, and an updater that also fires a toast and a tape entry fires
+      // those twice too.
+      const shares = sharesForStake(req.book, req.side, stake)
+      const result = trade(portfolio, req.book, {
+        gameId: req.gameId,
+        gameLabel: req.gameLabel,
+        marketId: req.marketId,
+        outcomeId: req.outcome.id,
+        label: req.outcome.label,
+        side: req.side,
+        shares,
+        ply: req.ply,
         claim,
-        depth,
+        depth: req.depth,
       })
-      // The paper book never waits on the chain; the mirror is a passenger.
-      // A 'sell' is a bet on the complement, so it lands in the NO pool.
-      if (result.filled > 0) {
-        const req: ChainTradeRequest = {
-          gameId: game.meta?.id ?? 'unknown',
-          claim,
-          side,
-          shares: result.filled,
-          openedAtPly: game.ply,
-          settlesAtPly: settlesAtPly(claim, game.ply, depth),
-          avgPrice: result.avgPrice,
-        }
-        if (wallet.account) {
-          void walletExportTrade(req, side === 'buy' ? OUTCOME_YES : OUTCOME_NO)
-        }
-        // No wallet: paper only — the server is feed-only now, no custodial mirror.
-      }
+      setPortfolio(result.portfolio)
       setToast(
         result.rejected
           ? `Rejected — ${result.rejected}`
-          : `${side === 'buy' ? 'Bought' : 'Sold'} ${result.filled} × ${outcome.label} @ ${result.avgPrice.toFixed(1)}¢`,
+          : `${req.side === 'buy' ? 'Bought' : 'Sold'} ${result.filled} × ${req.outcome.label}` +
+            ` @ ${result.avgPrice.toFixed(1)}¢ — $${((result.filled * result.avgPrice) / 100).toFixed(2)}`,
       )
-      portfolioRef.current = result.portfolio
-      setPortfolio(result.portfolio)
     },
-    [game.ply, pieceSide, pricing.pieceDepth, wallet.account],
+    [portfolio, stake],
   )
 
-  // Settle whatever the board can now answer. These markets resolve every
-  // move, so a position is either paid out or still open — never marked
-  // against a position it was not written on.
-  const settledPly = useRef(-1)
-  useEffect(() => {
-    if (game.ply === settledPly.current) return
-    settledPly.current = game.ply
-    const round = settleAll(portfolioRef.current, game.moves)
-    if (round.settled.length === 0) return
-    setSettled((s) => [...round.settled, ...s].slice(0, 8))
-    const net = round.settled.reduce((x, r) => x + r.pnl, 0)
-    setToast(
-      `Settled ${round.settled.length} — ${net >= 0 ? '+' : '−'}${Math.abs(net / 100).toFixed(2)}`,
-    )
-    // Mirror the settlement to the vault: the browser is the oracle, so it signs
-    // resolveMarket for each market the board just answered. The resolve waits
-    // for the betting window to close on its own clock; the paper book is done.
-    if (wallet.account) {
-      const gameId = game.meta?.id ?? 'unknown'
-      const newly: ClaimableMarket[] = []
-      for (const s of round.settled) {
-        const marketId = deriveMarketId(gameId, s.position.openedAtPly, s.position.claim)
-        const outcomeWon = s.position.side === 'buy' ? s.won : !s.won
-        enqueueResolve(marketId, outcomeWon)
-        newly.push({ marketId, won: s.won })
-      }
-      setClaimable((c) => [...c, ...newly])
-    }
-    portfolioRef.current = round.portfolio
-    setPortfolio(round.portfolio)
-  }, [game.ply, game.moves, wallet.account])
-
-  // A game that ends before a market's settle ply never answers it: refund the
-  // pool via cancelMarket (the oracle's only way to close a windowed market).
-  const endedHandled = useRef<string | null>(null)
-  useEffect(() => {
-    if (!wallet.account) return
-    if (game.status !== 'ended' && game.status !== 'error') return
-    const key = `${game.meta?.id ?? 'none'}:${game.status}`
-    if (endedHandled.current === key) return
-    endedHandled.current = key
-    const gameId = game.meta?.id ?? 'unknown'
-    for (const p of portfolioRef.current.positions) {
-      enqueueCancel(deriveMarketId(gameId, p.openedAtPly, p.claim))
-    }
-  }, [game.status, game.meta?.id, wallet.account])
-
-  const captureLeader = pricing.capture[0]
-  const horizonError = pricing.horizon.length
-    ? horizonStdError(Math.max(...pricing.horizon.map((o) => o.fair)), pricing.playouts)
-    : 0
-
-  const badge = game.meta?.source === 'demo' ? 'replay' : game.status
+  const onLobbyBet = useCallback(
+    ({ gameId, gameLabel, outcome, book }: LobbyBet) =>
+      placeBet({
+        gameId,
+        gameLabel,
+        marketId: 'winner',
+        outcome,
+        side: 'buy',
+        book,
+        ply: 0,
+        depth: 1,
+      }),
+    [placeBet],
+  )
 
   return (
-    <div className="app">
-      <header className="topbar">
-        <div className="brand" aria-label="BlitzBet">
-          <span className="brand__name" aria-hidden="true">Blitz</span>
-          <svg className="brand__bolt" viewBox="0 0 24 44" aria-hidden="true">
-            <path d="M15.2 0 3 24.2h7.4L8.8 44 21 19.8h-7.4z" />
-          </svg>
-          <span className="brand__name" aria-hidden="true">Bet</span>
-          <span className="brand__tag">live chess prediction market</span>
-        </div>
+    <div className={`app${target ? ' app--game' : ' app--lobby'}`}>
+      <Header
+        portfolio={portfolio}
+        stake={{ value: stake, onChange: setStake }}
+        onHome={() => route.go('/')}
+        search={target ? undefined : { value: query, onChange: setQuery }}
+        categories={target ? undefined : { items: categories, active: sport, onSelect: setSport }}
+      >
+        {target && (
+          <button
+            type="button"
+            className="ghost"
+            onClick={() => setOrientation((o) => (o === 'w' ? 'b' : 'w'))}
+            title="Flip the board"
+          >
+            flip
+          </button>
+        )}
+      </Header>
 
-        <GamePicker
-          lobby={lobby}
-          value={resolvedPath}
-          onChange={(next) => { setPath(next); setPieceFor(null) }}
+      {target ? (
+        <GameView
+          key={`${target.source}-${target.id}`}
+          source={target.source}
+          id={target.id}
+          orientation={orientation}
+          portfolio={portfolio}
+          setPortfolio={setPortfolio}
+          placeBet={placeBet}
+          setToast={setToast}
+          settled={settled}
+          setSettled={setSettled}
+          onHome={() => route.go('/')}
         />
-
-        <div className="topbar__state">
-          <span className={`badge badge--${badge}`}>{badge}</span>
-          <span className="wallet">
-            <span className="wallet__label">balance</span>
-            <span className="wallet__value">${(portfolio.cash / 100).toFixed(2)}</span>
-          </span>
-          <span className="wallet">
-            <span className="wallet__label">at risk</span>
-            <span className="wallet__value">${(exposure(portfolio) / 100).toFixed(2)}</span>
-          </span>
-        </div>
-      </header>
-
-      {lobby.liveError && (
-        <div className="notice" role="status">
-          <strong>Live feed unavailable.</strong> {lobby.liveError} — trading bundled replays instead.
-        </div>
+      ) : sport === 'chess' ? (
+        <Lobby
+          lobby={lobby}
+          query={query}
+          portfolio={portfolio}
+          onOpen={(source, id) => route.go(`/game/${source}/${id}`)}
+          onBet={onLobbyBet}
+        />
+      ) : (
+        <main className="lobby">
+          <p className="lobby__empty">
+            No {categories.find((c) => c.id === sport)?.label} markets yet — chess is the only
+            feed wired up.
+          </p>
+        </main>
       )}
-
-      <OnchainBar
-        openCount={portfolio.positions.length}
-        claimable={claimable}
-        onClaimed={(marketId) => setClaimable((c) => c.filter((m) => m.marketId !== marketId))}
-      />
-
-      <main className="stage">
-        <section className="stage__game">
-          <GamePanel
-            game={game}
-            orientation={orientation}
-            turn={turn}
-            material={materialBalance(game.fen)}
-            onFlip={() => setOrientation((o) => (o === 'w' ? 'b' : 'w'))}
-          />
-          <Board
-            fen={game.fen}
-            orientation={orientation}
-            lastMove={game.lastMove}
-            checkSquare={game.checkSquare}
-            candidates={hovered ?? captureLeader?.squares ?? []}
-          />
-        </section>
-
-        <aside className="stage__rail">
-          <Market
-            id="capture"
-            title="Capture"
-            question="Is the next move a capture?"
-            outcomes={pricing.capture}
-            epoch={epoch}
-            ply={game.ply}
-            onTrade={onTrade}
-            onHover={setHovered}
-            note={
-              pricing.legalMoves > 0
-                ? `${pricing.legalMoves} legal moves · ${turn === 'w' ? 'White' : 'Black'} to move`
-                : undefined
-            }
-          />
-
-          <Market
-            id="piece"
-            title="Piece"
-            question={
-              pieceSide === turn
-                ? 'Which piece moves next?'
-                : 'Which piece do they answer with?'
-            }
-            outcomes={pricing.piece}
-            epoch={epoch}
-            ply={game.ply}
-            onTrade={onTrade}
-            onHover={setHovered}
-            renderLabel={(o) => (
-              <>
-                <PieceGlyph type={(o.meta?.piece ?? 'p') as PieceSymbol} color={pieceSide} />
-                <span>{o.label}</span>
-              </>
-            )}
-            toolbar={
-              <div className="segmented" role="group" aria-label="Bet on which player">
-                {(['w', 'b'] as const).map((side) => {
-                  const player = side === 'w' ? game.meta?.white : game.meta?.black
-                  return (
-                    <button
-                      key={side}
-                      type="button"
-                      className={`segmented__btn${pieceSide === side ? ' segmented__btn--on' : ''}`}
-                      onClick={() => setPieceFor(side)}
-                      aria-pressed={pieceSide === side}
-                    >
-                      <span className={`segmented__dot segmented__dot--${side}`} aria-hidden="true" />
-                      <span className="segmented__name">{player?.name ?? (side === 'w' ? 'White' : 'Black')}</span>
-                      {side === turn && <span className="segmented__turn">to move</span>}
-                    </button>
-                  )
-                })}
-              </div>
-            }
-            note={
-              pricing.piece.length === 0 ? undefined : pieceSide === turn ? (
-                'Priced on the move about to be played.'
-              ) : (
-                <>
-                  Priced <strong>two plies out</strong> — {(pricing.pieceCoverage * 100).toFixed(0)}% of
-                  the opponent's replies expanded. Wider than a live market by construction.
-                </>
-              )
-            }
-          />
-
-          <Market
-            id="horizon"
-            title="Next check"
-            question={`How soon is the next check or mate? (within ${HORIZON_PLIES} plies)`}
-            outcomes={pricing.horizon}
-            epoch={epoch}
-            ply={game.ply}
-            provisional={!pricing.converged}
-            onTrade={onTrade}
-            note={
-              <>
-                {pricing.playouts} Monte-Carlo playouts · ±{(horizonError * 100).toFixed(1)}pp
-                {pricing.converged ? '' : ' · converging'}
-                {pricing.mateShare > 0.02 && (
-                  <> · <strong>{(pricing.mateShare * 100).toFixed(0)}% end in mate</strong></>
-                )}
-              </>
-            }
-          />
-
-          <Positions portfolio={portfolio} pricing={pricing} settled={settled} ply={game.ply} />
-        </aside>
-      </main>
 
       {toast && (
         <button type="button" className="toast" onClick={() => setToast(null)}>
@@ -354,5 +185,286 @@ export function App() {
         </button>
       )}
     </div>
+  )
+}
+
+/**
+ * The heading of one player's column: who they are, their clock, and whether
+ * their book is being priced one ply out or two.
+ */
+function RailHead({
+  color,
+  game,
+  turn,
+  markets,
+  material,
+}: {
+  color: 'w' | 'b'
+  game: GameState
+  turn: 'w' | 'b'
+  markets: ColorMarkets
+  material: number
+}) {
+  const player = color === 'w' ? game.meta?.white : game.meta?.black
+  const running = turn === color && game.status === 'live'
+  const clock = useTickingClock(
+    color === 'w' ? game.clock.w : game.clock.b,
+    game.clockStampedAt,
+    running,
+  )
+  const advantage = color === 'w' ? material : -material
+  const onTurn = color === turn
+
+  return (
+    <header className={`rail__head${onTurn ? ' rail__head--on' : ''}`}>
+      <span className="rail__who">
+        <span className={`rail__dot rail__dot--${color}`} aria-hidden="true" />
+        <span className="rail__name">{player?.name ?? (color === 'w' ? 'White' : 'Black')}</span>
+        {player?.rating != null && <span className="rail__rating">{player.rating}</span>}
+        {advantage > 0 && <span className="rail__material">+{advantage}</span>}
+      </span>
+      <span className="rail__meta">
+        {onTurn ? (
+          <span className="rail__turn">to move</span>
+        ) : (
+          markets.depth === 2 && (
+            <span className="rail__depth" title="Priced through the opponent's reply">
+              2-ply
+            </span>
+          )
+        )}
+        <span className={`rail__clock${clock !== null && clock < 10 ? ' rail__clock--low' : ''}`}>
+          {formatClock(clock)}
+        </span>
+      </span>
+    </header>
+  )
+}
+
+interface GameViewProps {
+  source: 'live' | 'demo'
+  id: string
+  orientation: 'w' | 'b'
+  portfolio: Portfolio
+  setPortfolio: React.Dispatch<React.SetStateAction<Portfolio>>
+  placeBet: (req: BetRequest) => void
+  setToast: (t: string | null) => void
+  settled: Settled[]
+  setSettled: React.Dispatch<React.SetStateAction<Settled[]>>
+  onHome: () => void
+}
+
+function GameView({
+  source,
+  id,
+  orientation,
+  portfolio,
+  setPortfolio,
+  placeBet,
+  setToast,
+  settled,
+  setSettled,
+  onHome,
+}: GameViewProps) {
+  const [hovered, setHovered] = useState<string[] | null>(null)
+
+  const game = useGameStream(streamPathFor(source, id))
+  const turn = useMemo(() => {
+    try { return new Chess(game.fen).turn() } catch { return 'w' as const }
+  }, [game.fen])
+
+  const pricing = usePricing(game.fen, game.ply)
+  const material = materialBalance(game.fen)
+  const epoch = `${game.meta?.id ?? id}:${game.ply}`
+
+  // The same key the lobby bets under, so a wager taken on the index and one
+  // taken here are the same position on the same game.
+  const gameId = `${source}:${id}`
+  const gameLabel = game.meta ? `${game.meta.white.name} vs ${game.meta.black.name}` : id
+
+  // Terminal on the board, or the feed stopped: either way nothing more will be
+  // priced here. A live game is far more often resigned than mated, and lichess
+  // reports that by closing the stream rather than by sending a result — so a
+  // page that only noticed checkmate would leave a dead board quoting prices.
+  const finished = game.gameOver || game.status === 'ended'
+
+  const winner = useMemo(
+    () =>
+      winnerMarket(
+        {
+          whiteRating: game.meta?.white?.rating ?? null,
+          blackRating: game.meta?.black?.rating ?? null,
+          speed: game.meta?.speed ?? null,
+          material,
+        },
+        { white: game.meta?.white?.name, black: game.meta?.black?.name },
+      ),
+    [game.meta, material],
+  )
+
+  const onTrade = useCallback(
+    ({ marketId, outcome, side, book }: { marketId: string; outcome: Outcome; side: 'buy' | 'sell'; book: Book }) => {
+      const color = (outcome.meta?.color as 'w' | 'b') ?? 'w'
+      const positional = marketId === 'winner' || marketId === 'horizon'
+      const depth = positional ? 1 : color === 'w' ? pricing.white.depth : pricing.black.depth
+      placeBet({ gameId, gameLabel, marketId, outcome, side, book, ply: game.ply, depth })
+    },
+    [game.ply, gameId, gameLabel, pricing.white.depth, pricing.black.depth, placeBet],
+  )
+
+  // Settle whatever the board can now answer. These markets resolve every
+  // move, so a position is either paid out or still open — never marked
+  // against a position it was not written on. The result market is the one
+  // exception, and it waits for the game to end — at which point anything the
+  // game can no longer answer is voided rather than left holding cash.
+  //
+  // The stamp is what makes this run once per ply. The effect reads the
+  // portfolio, so it re-fires on its own settlement and on every bet placed;
+  // both of those come back to the same ply and stop here.
+  const settledAt = useRef('')
+  useEffect(() => {
+    const stamp = `${game.ply}:${finished}`
+    if (stamp === settledAt.current) return
+    settledAt.current = stamp
+    const round = settleAll(portfolio, game.moves, { over: game.gameOver, winner: game.winner }, gameId)
+    const swept = finished
+      ? voidOpen(round.portfolio, gameId)
+      : { portfolio: round.portfolio, settled: [] as Settled[] }
+    const closed = [...round.settled, ...swept.settled]
+    if (closed.length === 0) return
+    setPortfolio(swept.portfolio)
+    setSettled((s) => [...closed, ...s].slice(0, 40))
+    const net = closed.reduce((x, r) => x + r.pnl, 0)
+    setToast(`Settled ${closed.length} — ${net >= 0 ? '+' : '−'}${Math.abs(net / 100).toFixed(2)}`)
+  }, [
+    game.ply,
+    game.moves,
+    game.gameOver,
+    game.winner,
+    finished,
+    gameId,
+    portfolio,
+    setPortfolio,
+    setSettled,
+    setToast,
+  ])
+
+  const onMove = turn === 'w' ? pricing.white : pricing.black
+  const defaultCandidates = onMove.capture[0]?.squares ?? []
+
+  /** One player's whole book: two binaries, then the piece board. */
+  const rail = (color: 'w' | 'b', markets: ColorMarkets) => {
+    const who = color === 'w' ? 'White' : 'Black'
+    return (
+      <aside className={`rail rail--${color}`}>
+        <RailHead color={color} game={game} turn={turn} markets={markets} material={material} />
+
+        <Market
+          id={`capture-${color}`}
+          question={`Does ${who} capture?`}
+          outcomes={markets.capture}
+          epoch={epoch}
+          variant="line"
+          onTrade={onTrade}
+          onHover={setHovered}
+        />
+
+        <Market
+          id={`blunder-${color}`}
+          question={`Does ${who} blunder?`}
+          outcomes={markets.blunder}
+          epoch={epoch}
+          variant="line"
+          onTrade={onTrade}
+          onHover={setHovered}
+        />
+
+        <Market
+          id={`piece-${color}`}
+          question={`Which piece does ${who} move?`}
+          outcomes={markets.piece}
+          epoch={epoch}
+          variant="dial"
+          columns={2}
+          renderGlyph={(o) => (
+            <PieceGlyph type={(o.meta?.piece ?? 'p') as PieceSymbol} color={color} />
+          )}
+          onTrade={onTrade}
+          onHover={setHovered}
+        />
+      </aside>
+    )
+  }
+
+  const board = (
+    <Board
+      fen={game.fen}
+      orientation={orientation}
+      lastMove={game.lastMove}
+      checkSquare={game.checkSquare}
+      candidates={finished ? [] : (hovered ?? defaultCandidates)}
+    />
+  )
+
+  // A finished game has no book left to draw, so the rails come off and the
+  // board keeps the room: position on the left, the settlement on the right.
+  if (finished) {
+    // No positions strip under it: this game's book is closed, and the panel
+    // beside the board is already the tape.
+    return (
+      <main className="stage stage--over">
+        <section className="stage__centre">{board}</section>
+        <Result
+          game={game}
+          settled={settled.filter((s) => s.position.gameId === gameId)}
+          onHome={onHome}
+        />
+      </main>
+    )
+  }
+
+  return (
+    <>
+      <main className="stage">
+        {rail('w', pricing.white)}
+
+        <section className="stage__centre">
+          {board}
+
+          {/* The two markets that belong to the position rather than to a
+              player, side by side so the board keeps its height. */}
+          <div className="strip">
+            <Market
+              id="winner"
+              question="Who wins?"
+              outcomes={winner}
+              epoch={epoch}
+              variant="dial"
+              columns={3}
+              onTrade={onTrade}
+            />
+
+            <Market
+              id="horizon"
+              question="How soon is the next check?"
+              outcomes={pricing.horizon}
+              epoch={epoch}
+              variant="dial"
+              columns={4}
+              onTrade={onTrade}
+            />
+          </div>
+        </section>
+
+        {rail('b', pricing.black)}
+      </main>
+
+      <Positions
+        portfolio={portfolio}
+        pricing={pricing}
+        settled={settled.slice(0, 8)}
+        ply={game.ply}
+      />
+    </>
   )
 }
