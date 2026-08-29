@@ -36,6 +36,10 @@
      what a systems palette looks like in practice — one line colour, three
      text weights, and nothing else doing structural work. */
   --bg: #ffffff;
+  /* The deck's sky — backdrop only, everything opaque sits on --surface. */
+  --sky-top: #F3F8FD;
+  --sky-bot: #DCE8F5;
+  --sky-sq: rgba(16, 27, 37, 0.014);
   --surface: #ffffff;
   --surface-2: #fafbfb;
   --surface-3: #f4f5f6;
@@ -88,7 +92,16 @@ html, body, #root { height: 100%; }
 
 body {
   margin: 0;
-  background: var(--bg);
+  /* The deck's backdrop, verbatim: a sky gradient under a chessboard drawn
+     at a scale where only the idea of squares survives. Cards stay opaque
+     white on top of it — the pattern is backdrop only. */
+  background:
+    linear-gradient(45deg, var(--sky-sq) 25%, transparent 25% 75%, var(--sky-sq) 75%),
+    linear-gradient(45deg, var(--sky-sq) 25%, transparent 25% 75%, var(--sky-sq) 75%),
+    linear-gradient(178deg, var(--sky-top) 0%, var(--sky-bot) 100%);
+  background-size: 21vmin 21vmin, 21vmin 21vmin, cover;
+  background-position: 0 0, 10.5vmin 10.5vmin, 0 0;
+  background-attachment: fixed;
   color: var(--text);
   font: 13px/1.45 var(--sans);
   -webkit-font-smoothing: antialiased;
@@ -140,7 +153,7 @@ h1, h2, h3, p, ol, ul { margin: 0; padding: 0; list-style: none; }
   z-index: 2;
   display: flex;
   flex-direction: column;
-  background: var(--bg);
+  background: transparent;
   font: 400 14px/20px var(--sans);
   letter-spacing: -0.09px;
   color: var(--text);
@@ -249,20 +262,15 @@ h1, h2, h3, p, ol, ul { margin: 0; padding: 0; list-style: none; }
 
 .brand { display: flex; align-items: center; gap: 9px; flex: none; padding-inline: 2px; }
 
-.brand__mark {
-  width: 11px; height: 11px;
-  background: var(--text);
-  /* A pawn's silhouette, reduced until only the stance is left. */
-  clip-path: polygon(50% 0, 78% 30%, 66% 46%, 88% 100%, 12% 100%, 34% 46%, 22% 30%);
-}
-
+/* The deck's wordmark: Blitz, a bolt, Bet — mono, tracked wide. */
 .brand__name {
-  font-size: 20px;
-  line-height: 24px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
+  display: inline-flex;
+  align-items: center;
+  font: 700 19px/24px var(--mono);
+  letter-spacing: 0.08em;
   color: var(--text);
 }
+.brand__bolt { height: 0.86em; width: auto; fill: var(--accent); margin: 0 0.12em 0 0.02em; }
 
 /* The game picker takes the slot and the styling of their search field. */
 .picker { display: flex; align-items: center; flex: 1; justify-content: center; min-width: 0; }

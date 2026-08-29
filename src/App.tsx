@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Chess, type PieceSymbol } from 'chess.js'
 import { Board, materialBalance } from './components/Board'
-import { Header, type Category } from './components/Header'
+import { Header } from './components/Header'
 import { Lobby, type LobbyBet } from './components/Lobby'
 import { Market } from './components/Market'
 import { PieceGlyph } from './components/Pieces'
@@ -67,10 +67,11 @@ export function App() {
   const lobby = useLobby()
   const [portfolio, setPortfolio] = useState<Portfolio>(emptyPortfolio)
   const [orientation, setOrientation] = useState<'w' | 'b'>('w')
-  const [toast, setToast] = useState<string | null>(null)
+  // The receipt strings still flow (GameView reports fills and settles here),
+  // but nothing renders them any more — the pop-up covered the markets.
+  const [, setToast] = useState<string | null>(null)
   const [settled, setSettled] = useState<Settled[]>([])
   const [query, setQuery] = useState('')
-  const [sport, setSport] = useState('chess')
   const [stake, setStake] = useState(DEFAULT_STAKE)
 
   // The chain is a fire-and-forget mirror of the paper book: with a wallet
@@ -102,17 +103,6 @@ export function App() {
   }, [])
 
   const target = parseGamePath(route.path)
-
-  // Only chess has a feed behind it. The rest are listed rather than hidden
-  // because an empty shelf is information — it says what this is going to be,
-  // and it is honest about what is not there yet.
-  const categories: Category[] = [
-    { id: 'chess', label: 'Chess', count: lobby.live.length + lobby.demo.length },
-    { id: 'cs2', label: 'CS2', count: null },
-    { id: 'dota2', label: 'Dota 2', count: null },
-    { id: 'soccer', label: 'Soccer', count: null },
-    { id: 'lol', label: 'LoL', count: null },
-  ]
 
   /**
    * Take the bet. One path for the index and the game page both, because the
@@ -179,7 +169,6 @@ export function App() {
         stake={{ value: stake, onChange: setStake }}
         onHome={() => route.go('/')}
         search={target ? undefined : { value: query, onChange: setQuery }}
-        categories={target ? undefined : { items: categories, active: sport, onSelect: setSport }}
         chain={
           <WalletPill
             claimable={claimable}
@@ -214,7 +203,7 @@ export function App() {
           onSettledChain={onSettledChain}
           onHome={() => route.go('/')}
         />
-      ) : sport === 'chess' ? (
+      ) : (
         <Lobby
           lobby={lobby}
           query={query}
@@ -222,19 +211,6 @@ export function App() {
           onOpen={(source, id) => route.go(`/game/${source}/${id}`)}
           onBet={onLobbyBet}
         />
-      ) : (
-        <main className="lobby">
-          <p className="lobby__empty">
-            No {categories.find((c) => c.id === sport)?.label} markets yet — chess is the only
-            feed wired up.
-          </p>
-        </main>
-      )}
-
-      {toast && (
-        <button type="button" className="toast" onClick={() => setToast(null)}>
-          {toast}
-        </button>
       )}
     </div>
   )

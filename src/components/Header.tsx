@@ -34,9 +34,14 @@ export function Header({ portfolio, stake, onHome, search, categories, chain, ch
   return (
     <header className="topbar">
       <div className="topbar__row">
-        <button type="button" className="brand" onClick={onHome} title="All markets">
-          <span className="brand__mark" aria-hidden="true" />
-          <span className="brand__name">GAMBIT</span>
+        <button type="button" className="brand" onClick={onHome} title="All markets" aria-label="BlitzBet">
+          <span className="brand__name" aria-hidden="true">
+            Blitz
+            <svg className="brand__bolt" viewBox="0 0 24 44">
+              <path d="M15.2 0 3 24.2h7.4L8.8 44 21 19.8h-7.4z" />
+            </svg>
+            Bet
+          </span>
         </button>
 
         <div className="topbar__mid">
