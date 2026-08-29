@@ -1,0 +1,9 @@
+{
+  "chainId": 10143,
+  "rpcUrl": "https://testnet-rpc.monad.xyz",
+  "marketAddress": "0x0F4b42cBDe4713bc9B265a1A1Bf144998CcACBC5",
+  "deployTx": "0x7373a98ac4716c6e682f1210d3eb1a1c02ee9039eccabdfe0daa3244f7d75ccc",
+  "oracle": "0x6B07b29ca26F66e82f4F6b78E51304fc04a7DB04",
+  "owner": "0xCDa0baFDA7F0Da21B131B325e2DaCdF4CC18c891",
+  "note": "Serverless demo vault — the user's MetaMask is the oracle and signs create/resolve/cancel from the browser. Fresh vault, no orphan-market history."
+}

@@ -6,12 +6,25 @@ import { PieceGlyph } from './components/Pieces'
 import { GamePanel } from './components/GamePanel'
 import { GamePicker } from './components/GamePicker'
 import { Positions } from './components/Positions'
+import { OnchainBar, type ClaimableMarket } from './components/OnchainBar'
 import { useGameStream } from './hooks/useGameStream'
 import { useLobby } from './hooks/useLobby'
 import { usePricing } from './hooks/usePricing'
 
 import { HORIZON_BUCKETS, HORIZON_PLIES, horizonStdError } from './lib/markets'
+import type { ChainTradeRequest } from './lib/chain'
+import {
+  OUTCOME_NO,
+  OUTCOME_YES,
+  STAKE_WEI,
+  deriveMarketId,
+  enqueueCancel,
+  enqueueResolve,
+  placeViaWalletOracle,
+  useWallet,
+} from './lib/wallet'
 import { emptyPortfolio, exposure, trade, type Portfolio } from './lib/portfolio'
+import { settlesAtPly } from './lib/settlement'
 import { settleAll, type Claim, type Settled } from './lib/settlement'
 import type { Book } from './lib/book'
 import type { Outcome } from './lib/markets'
@@ -26,6 +39,20 @@ function claimFor(marketId: string, outcome: Outcome, pieceSide: 'w' | 'b'): Cla
   }
   const bucket = HORIZON_BUCKETS.find((b) => b.id === outcome.id)
   return bucket ? { kind: 'horizon', from: bucket.from, to: bucket.to } : null
+}
+
+/**
+ * Wallet mirror of one fill: the browser is the oracle, so it creates the
+ * market itself (no /prepare round-trip) and then signs placeBet with its own
+ * stake. Errors are logged, never surfaced into the trade path.
+ */
+async function walletExportTrade(req: ChainTradeRequest, outcome: number): Promise<void> {
+  try {
+    const hash = await placeViaWalletOracle(req, outcome, STAKE_WEI)
+    if (hash) console.info(`[wallet] staked ${outcome === OUTCOME_YES ? 'YES' : 'NO'} · tx ${hash}`)
+  } catch (err) {
+    console.warn('wallet stake failed', err)
+  }
 }
 
 export function App() {
@@ -59,30 +86,59 @@ export function App() {
 
   const epoch = `${game.meta?.id ?? 'none'}:${game.ply}`
 
+  // Mirror of the live portfolio for side effects (chain export, settle) —
+  // these must run outside any setState updater, which StrictMode invokes twice.
+  const portfolioRef = useRef(portfolio)
+  useEffect(() => { portfolioRef.current = portfolio }, [portfolio])
+
+  // Settled positions whose vault market still owes the wallet a payout.
+  const [claimable, setClaimable] = useState<ClaimableMarket[]>([])
+
+  // Wallet mode is the only chain mode: a connected MetaMask is the oracle, so
+  // every paper fill mirrors to the vault only when a wallet is joined.
+  const wallet = useWallet()
+
   const onTrade = useCallback(
     ({ marketId, outcome, side, book }: { marketId: string; outcome: Outcome; side: 'buy' | 'sell'; book: Book }) => {
       const claim = claimFor(marketId, outcome, pieceSide)
       if (!claim) return
-      setPortfolio((prev) => {
-        const result = trade(prev, book, {
-          marketId,
-          outcomeId: outcome.id,
-          label: outcome.label,
-          side,
-          shares: DEFAULT_TICKET,
-          ply: game.ply,
-          claim,
-          depth: marketId === 'piece' ? pricing.pieceDepth : 1,
-        })
-        setToast(
-          result.rejected
-            ? `Rejected — ${result.rejected}`
-            : `${side === 'buy' ? 'Bought' : 'Sold'} ${result.filled} × ${outcome.label} @ ${result.avgPrice.toFixed(1)}¢`,
-        )
-        return result.portfolio
+      const depth = marketId === 'piece' ? pricing.pieceDepth : 1
+      const result = trade(portfolioRef.current, book, {
+        marketId,
+        outcomeId: outcome.id,
+        label: outcome.label,
+        side,
+        shares: DEFAULT_TICKET,
+        ply: game.ply,
+        claim,
+        depth,
       })
+      // The paper book never waits on the chain; the mirror is a passenger.
+      // A 'sell' is a bet on the complement, so it lands in the NO pool.
+      if (result.filled > 0) {
+        const req: ChainTradeRequest = {
+          gameId: game.meta?.id ?? 'unknown',
+          claim,
+          side,
+          shares: result.filled,
+          openedAtPly: game.ply,
+          settlesAtPly: settlesAtPly(claim, game.ply, depth),
+          avgPrice: result.avgPrice,
+        }
+        if (wallet.account) {
+          void walletExportTrade(req, side === 'buy' ? OUTCOME_YES : OUTCOME_NO)
+        }
+        // No wallet: paper only — the server is feed-only now, no custodial mirror.
+      }
+      setToast(
+        result.rejected
+          ? `Rejected — ${result.rejected}`
+          : `${side === 'buy' ? 'Bought' : 'Sold'} ${result.filled} × ${outcome.label} @ ${result.avgPrice.toFixed(1)}¢`,
+      )
+      portfolioRef.current = result.portfolio
+      setPortfolio(result.portfolio)
     },
-    [game.ply, pieceSide, pricing.pieceDepth],
+    [game.ply, pieceSide, pricing.pieceDepth, wallet.account],
   )
 
   // Settle whatever the board can now answer. These markets resolve every
@@ -92,17 +148,45 @@ export function App() {
   useEffect(() => {
     if (game.ply === settledPly.current) return
     settledPly.current = game.ply
-    setPortfolio((prev) => {
-      const round = settleAll(prev, game.moves)
-      if (round.settled.length === 0) return prev
-      setSettled((s) => [...round.settled, ...s].slice(0, 8))
-      const net = round.settled.reduce((x, r) => x + r.pnl, 0)
-      setToast(
-        `Settled ${round.settled.length} — ${net >= 0 ? '+' : '−'}${Math.abs(net / 100).toFixed(2)}`,
-      )
-      return round.portfolio
-    })
-  }, [game.ply, game.moves])
+    const round = settleAll(portfolioRef.current, game.moves)
+    if (round.settled.length === 0) return
+    setSettled((s) => [...round.settled, ...s].slice(0, 8))
+    const net = round.settled.reduce((x, r) => x + r.pnl, 0)
+    setToast(
+      `Settled ${round.settled.length} — ${net >= 0 ? '+' : '−'}${Math.abs(net / 100).toFixed(2)}`,
+    )
+    // Mirror the settlement to the vault: the browser is the oracle, so it signs
+    // resolveMarket for each market the board just answered. The resolve waits
+    // for the betting window to close on its own clock; the paper book is done.
+    if (wallet.account) {
+      const gameId = game.meta?.id ?? 'unknown'
+      const newly: ClaimableMarket[] = []
+      for (const s of round.settled) {
+        const marketId = deriveMarketId(gameId, s.position.openedAtPly, s.position.claim)
+        const outcomeWon = s.position.side === 'buy' ? s.won : !s.won
+        enqueueResolve(marketId, outcomeWon)
+        newly.push({ marketId, won: s.won })
+      }
+      setClaimable((c) => [...c, ...newly])
+    }
+    portfolioRef.current = round.portfolio
+    setPortfolio(round.portfolio)
+  }, [game.ply, game.moves, wallet.account])
+
+  // A game that ends before a market's settle ply never answers it: refund the
+  // pool via cancelMarket (the oracle's only way to close a windowed market).
+  const endedHandled = useRef<string | null>(null)
+  useEffect(() => {
+    if (!wallet.account) return
+    if (game.status !== 'ended' && game.status !== 'error') return
+    const key = `${game.meta?.id ?? 'none'}:${game.status}`
+    if (endedHandled.current === key) return
+    endedHandled.current = key
+    const gameId = game.meta?.id ?? 'unknown'
+    for (const p of portfolioRef.current.positions) {
+      enqueueCancel(deriveMarketId(gameId, p.openedAtPly, p.claim))
+    }
+  }, [game.status, game.meta?.id, wallet.account])
 
   const captureLeader = pricing.capture[0]
   const horizonError = pricing.horizon.length
@@ -144,6 +228,12 @@ export function App() {
           <strong>Live feed unavailable.</strong> {lobby.liveError} — trading bundled replays instead.
         </div>
       )}
+
+      <OnchainBar
+        openCount={portfolio.positions.length}
+        claimable={claimable}
+        onClaimed={(marketId) => setClaimable((c) => c.filter((m) => m.marketId !== marketId))}
+      />
 
       <main className="stage">
         <section className="stage__game">

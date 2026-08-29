@@ -5,20 +5,23 @@
   "type": "module",
   "description": "Live chess prediction market — Lichess-powered orderbook",
   "scripts": {
-    "dev": "concurrently -n api,web -c magenta,cyan \"node --watch server/index.js\" \"vite\"",
-    "dev:api": "node server/index.js",
+    "dev": "concurrently -n api,web -c magenta,cyan \"node --env-file-if-exists=.env --watch server/index.js\" \"vite\"",
+    "dev:api": "node --env-file-if-exists=.env server/index.js",
     "dev:web": "vite",
     "build": "vite build",
-    "start": "NODE_ENV=production node server/index.js",
+    "start": "NODE_ENV=production node --env-file-if-exists=.env server/index.js",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
+    "e2e:chain": "node scripts/onchain_e2e.mjs",
+    "e2e:wallet": "node scripts/wallet_e2e.mjs",
     "bench": "rolldown scripts/bench.ts --format esm --platform node --external chess.js -d .scratch/out && node .scratch/out/bench.js"
   },
   "dependencies": {
     "chess.js": "^1.4.0",
     "express": "^5.2.1",
     "react": "^19.2.0",
-    "react-dom": "^19.2.0"
+    "react-dom": "^19.2.0",
+    "viem": "^2.56.0"
   },
   "devDependencies": {
     "@types/node": "^26.4.0",

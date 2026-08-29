@@ -682,3 +682,43 @@ h1, h2, h3, p, ol, ul { margin: 0; padding: 0; list-style: none; }
 .settled__label { font-family: var(--sans); color: var(--text-2); }
 .settled__reason { color: var(--text-4); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .settled .position__pnl { text-align: right; }
+
+/* ------------------------------------------------------------------ *
+ * OnchainBar — one-line mirror of the custodial on-chain book
+ * ------------------------------------------------------------------ */
+
+.onchainbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 20px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+  font: 11px var(--mono);
+  color: var(--text-3);
+}
+.onchainbar__label {
+  font-size: 9px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--text-4);
+}
+.onchainbar__value { color: var(--accent); letter-spacing: 0.06em; }
+.onchainbar__addr { color: var(--text-2); }
+.onchainbar__sep { color: var(--text-4); }
+.onchainbar__spacer { flex: 1; }
+.onchainbar__collected { color: var(--text-4); }
+.onchainbar__claim {
+  padding: 2px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r);
+  background: transparent;
+  font: 9.5px var(--mono);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--text-2);
+  cursor: pointer;
+}
+.onchainbar__claim:hover { color: var(--accent); border-color: rgba(216, 178, 106, 0.35); }
+.onchainbar__warn { color: #d87070; } /* wrong chain, missing provider, refused tx */
+.onchainbar--stale .onchainbar__value { color: var(--text-4); } /* chain hasn't heard from us in a while */
