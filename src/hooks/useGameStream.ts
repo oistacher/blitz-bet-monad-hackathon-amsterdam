@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Chess } from 'chess.js'
+import { isBlunder } from '../lib/markets'
 import type { PlayedMove } from '../lib/settlement'
 
 export interface PlayerInfo {
@@ -119,6 +120,28 @@ export function useGameStream(path: string | null): GameState {
           board.load(data.fen) // we joined mid-game, or missed a frame
         }
       }
+      // Stamp the blunder verdict here, because this is the only place that
+      // still has the position the move was played from. Settlement is handed
+      // a move list with no board, so without this the market could only ever
+      // settle "no blunder" — a bet on Yes would never pay, which is worse
+      // than not quoting it. Step back one ply, judge, step forward again:
+      // one probe per move, against the same definition the market quotes.
+      let blunder: boolean | undefined
+      if (played) {
+        try {
+          board.undo()
+          blunder = isBlunder(board, played)
+        } catch {
+          blunder = undefined
+        } finally {
+          try {
+            board.move({ from: played.from, to: played.to, promotion: played.promotion })
+          } catch {
+            board.load(data.fen)
+          }
+        }
+      }
+
       const san = played?.san ?? null
       if (board.fen() !== data.fen) board.load(data.fen)
 
@@ -133,6 +156,7 @@ export function useGameStream(path: string | null): GameState {
               color: played.color,
               captured: Boolean(played.captured),
               check: played.san.endsWith('+') || played.san.endsWith('#'),
+              blunder,
             }
           : null
         return {

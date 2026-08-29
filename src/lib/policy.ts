@@ -45,12 +45,13 @@ export interface ScoredMove {
   score: number
   prob: number
   /**
-   * Gross material this move is expected to leave on the board, in pawns —
-   * carried out of the policy because the safety probe below has already paid
-   * for it. The blunder market is a threshold on this number, and recomputing
-   * it would mean playing and unplaying every legal move a second time.
+   * The safety probe's two readings, carried out of the policy because scoring
+   * has already paid for them. The blunder market is a threshold on `shed` and
+   * a reweighting by `penalty`; recomputing either would mean playing and
+   * unplaying every legal move a second time.
    */
   shed: number
+  penalty: number
 }
 
 export interface PolicyContext {
@@ -133,7 +134,7 @@ export function exposure(chess: Chess, move: Move, them: 'w' | 'b', me: 'w' | 'b
  * one term here that costs a board mutation, so anything downstream that wants
  * it gets it from this call rather than paying for the probe twice.
  */
-export function scoreMove(chess: Chess, move: Move, ctx: PolicyContext): { score: number; shed: number } {
+export function scoreMove(chess: Chess, move: Move, ctx: PolicyContext): { score: number; risk: Exposure } {
   const me = move.color
   const them = me === 'w' ? 'b' : 'w'
   let s = 0
@@ -187,7 +188,7 @@ export function scoreMove(chess: Chess, move: Move, ctx: PolicyContext): { score
     if (move.piece === 'r') s -= 0.3
   }
 
-  return { score: s, shed: risk.shed }
+  return { score: s, risk }
 }
 
 /** Numerically stable softmax over move scores. */
@@ -201,16 +202,16 @@ export function policy(chess: Chess, ctx: PolicyContext, temperature = TEMPERATU
     // position is at its most brutal.
     const only = moves[0]
     const them = only.color === 'w' ? 'b' : 'w'
-    const { shed } = exposure(chess, only, them, only.color, ctx.fast === true)
-    return [{ move: only, score: 0, prob: 1, shed }]
+    const risk = exposure(chess, only, them, only.color, ctx.fast === true)
+    return [{ move: only, score: 0, prob: 1, shed: risk.shed, penalty: risk.penalty }]
   }
 
   const scored: ScoredMove[] = new Array(moves.length)
   let max = -Infinity
   for (let i = 0; i < moves.length; i += 1) {
-    const { score, shed } = scoreMove(chess, moves[i], ctx)
+    const { score, risk } = scoreMove(chess, moves[i], ctx)
     if (score > max) max = score
-    scored[i] = { move: moves[i], score, prob: 0, shed }
+    scored[i] = { move: moves[i], score, prob: 0, shed: risk.shed, penalty: risk.penalty }
   }
   let total = 0
   for (const m of scored) {

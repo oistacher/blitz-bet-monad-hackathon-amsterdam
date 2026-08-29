@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
 import type { DemoGame, LiveGame, Lobby as LobbyData, Player } from '../hooks/useLobby'
+import { Avatar } from './Avatar'
 import { tone } from './Market'
 import { winnerProbabilities } from '../lib/winner'
 
@@ -188,9 +189,9 @@ function GameCard({ entry, onOpen }: { entry: Entry; onOpen: LobbyProps['onOpen'
   })
 
   const rows = [
-    { key: 'w', name: label(entry.white), rating: entry.white.rating, value: p.white },
-    { key: 'd', name: 'Draw', rating: null, value: p.draw },
-    { key: 'b', name: label(entry.black), rating: entry.black.rating, value: p.black },
+    { key: 'w', name: label(entry.white), rating: entry.white.rating, value: p.white, face: entry.white.name },
+    { key: 'd', name: 'Draw', rating: null, value: p.draw, face: null },
+    { key: 'b', name: label(entry.black), rating: entry.black.rating, value: p.black, face: entry.black.name },
   ]
 
   return (
@@ -211,6 +212,7 @@ function GameCard({ entry, onOpen }: { entry: Entry; onOpen: LobbyProps['onOpen'
           {rows.map((r) => (
             <span key={r.key} className="row">
               <span className="row__name">
+                {r.face ? <Avatar name={r.face} size={20} /> : <span className="row__gap" />}
                 {r.name}
                 {r.rating != null && <span className="row__rating">{r.rating}</span>}
               </span>

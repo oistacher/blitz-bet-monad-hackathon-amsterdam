@@ -2,6 +2,7 @@ import { Chess, type Move, type PieceSymbol } from 'chess.js'
 import {
   PIECE_NAME,
   PIECE_ORDER,
+  TEMPERATURE,
   VALUE,
   exposure,
   fastPolicy,
@@ -37,10 +38,10 @@ export const CAPTURE_SHRINK = 0.07
  * pawns, net of anything it captures on the way in.
  *
  * Two pawns is where annotators have drawn this line for decades, and it is
- * still what the engine reports on Lichess and Chess.com call a blunder rather
- * than a mistake. It also lands in the right place against the piece values
- * above: hanging a minor outright (3.2) counts, and so does handing one over
- * for a pawn (2.2), while giving a pawn back in an exchange (1.0) and even the
+ * still roughly where an engine report stops saying mistake and starts saying
+ * blunder. It also lands in the right place against the piece values above:
+ * hanging a minor outright (3.2) counts, and so does handing one over for a
+ * pawn (2.2), while giving a pawn back in an exchange (1.0) and even the
  * exchange sacrifice, rook for knight (1.8), do not. Those last two are
  * decisions a player makes; a blunder is something that happens to them.
  */
@@ -53,14 +54,41 @@ export const BLUNDER_THRESHOLD = 2.0
  * titled player nearer one; the games on this wire are mostly blitz, where the
  * clock roughly doubles it. 4% splits that difference.
  *
- * The shrink is heavier than capture's 7% because the signal is weaker. SAN
- * answers "was that a capture" exactly, so the capture book only has to shrink
- * for policy error. Here the policy's answer is itself a guess: a one-ply
- * static probe of the landing square, blind to the pin, the fork and the
- * back-rank mate that account for most real blunders. It has earned less.
+ * The shrink is far heavier than capture's 7% because the signal is far
+ * weaker. SAN answers "was that a capture" exactly, so the capture book only
+ * shrinks for policy error. Here the model's answer is itself a guess, and a
+ * shallow one: a static probe of the landing square that sees nothing of the
+ * pin, the fork or the back-rank mate that account for most real blunders. At
+ * 25% a position where nothing whatever hangs still quotes 1% rather than
+ * zero, which is the honest reading — "this model cannot see a reason", not
+ * "there is no reason".
  */
 export const BLUNDER_BASE_RATE = 0.04
-export const BLUNDER_SHRINK = 0.12
+export const BLUNDER_SHRINK = 0.25
+
+/**
+ * How often a player is simply not looking. This is the constant the whole
+ * market turns on, and it exists because of a circularity that shows up the
+ * moment you try to price this off the policy directly.
+ *
+ * The policy already knows these moves are bad — dropping a queen costs it ten
+ * pawns of score, the softmax takes that to `exp(-16)`, and the honest reading
+ * of the policy's own distribution is that nobody ever blunders. Measured over
+ * the bench positions it comes out at 0.00-0.14%, which is precisely the dead
+ * market this replaced. The policy is not wrong; it is answering a different
+ * question. It says what a player who *sees* the danger does. A blunder is
+ * what happens when they do not see it.
+ *
+ * So the quote mixes two players: with probability BLINDNESS one who is blind
+ * to the safety term and picks on everything else — material, checks,
+ * activity — and otherwise the policy as written. 15% is set so that over a
+ * normal game the mixture averages back onto the base rate above, which keeps
+ * the two constants telling one story instead of fighting each other. It also
+ * puts the interesting variation in the right place: the blind player is drawn
+ * to exactly the moves that look best and lose material, so a sharp position
+ * full of tempting captures prices four or five times a quiet one.
+ */
+export const BLUNDER_BLINDNESS = 0.15
 
 /** Share of all moves played by each piece type, averaged over master games. */
 export const PIECE_BASE_RATE: Record<string, number> = {
@@ -120,10 +148,10 @@ const emptyMass = (): Mass => ({
  * `captured` on the way in, count as a blunder?
  *
  * The netting is the whole reason this is a function rather than a comparison.
- * A queen that lands on a defended square is dropping nine pawns if she walked
- * there and nothing at all if she took a rook and a knight is coming back for
- * her — the same probe, the same number, opposite verdicts. Without the net,
- * every recapture in the game prices as a blunder and the market is noise.
+ * A queen who steps onto a square the enemy covers is dropping nine pawns if
+ * she walked there and nothing at all if she took the other queen on the way —
+ * same probe, same number, opposite verdicts. Without the net every recapture
+ * in the game prices as a blunder and the market is noise.
  */
 function blundered(shed: number, captured?: PieceSymbol): boolean {
   return shed - (captured ? VALUE[captured] : 0) > BLUNDER_THRESHOLD
@@ -149,6 +177,17 @@ export function isBlunder(chess: Chess, move: Move): boolean {
 /** One policy pass, read for all three markets at once. */
 function massAt(chess: Chess, ply: number): Mass {
   const out = emptyMass()
+  // The blind player's distribution, built as a reweighting of the policy's
+  // own rather than a second pass over the board. Multiplying a move's
+  // probability by `exp(penalty / T)` cancels the safety term straight out of
+  // the softmax it was baked into, so this is the same arithmetic a second
+  // scoring pass would arrive at — for the cost of one exponential per move
+  // and no board mutation at all.
+  let blindTotal = 0
+  let blindBlunder = 0
+  let aware = 0
+  const risky: { to: string; weight: number }[] = []
+
   for (const m of policy(chess, contextFor(chess, ply))) {
     out.piece[m.move.piece] += m.prob
     if (m.prob > 0.03) out.pieceSquares[m.move.piece].push(m.move.to)
@@ -156,19 +195,31 @@ function massAt(chess: Chess, ply: number): Mass {
       out.capture += m.prob
       if (m.prob > 0.02) out.captureSquares.push(m.move.to)
     }
-    // `shed` is what the policy's safety probe already measured while scoring
-    // this move — the one term in the score that costs a play-and-look. Read
-    // here it is free; asked for again it would be the most expensive thing
-    // on the tick.
+
+    const blind = m.prob * Math.exp(m.penalty / TEMPERATURE)
+    blindTotal += blind
+    // `shed` is what the safety probe already measured while scoring this
+    // move — the one term in the score that costs a play-and-look. Read here
+    // it is free; asked for again it would be the most expensive thing on the
+    // tick, and there are two of these passes per player per reprice.
     if (blundered(m.shed, m.move.captured)) {
-      out.blunder += m.prob
-      // A tenth of the capture market's cut, because a blunder is by
-      // construction a move the policy dislikes: its mass is spread thin over
-      // many bad moves rather than concentrated on one good one. At 2% the
-      // overlay would go dark in exactly the positions worth looking at.
-      if (m.prob > 0.002) out.blunderSquares.push(m.move.to)
+      aware += m.prob
+      blindBlunder += blind
+      risky.push({ to: m.move.to, weight: blind })
     }
   }
+
+  const blindShare = blindTotal > 0 ? blindBlunder / blindTotal : 0
+  out.blunder = BLUNDER_BLINDNESS * blindShare + (1 - BLUNDER_BLINDNESS) * aware
+
+  // Ranked by how likely the blind player is to walk onto each square, not by
+  // the policy's own ranking — under the policy every one of these is a
+  // rounding error, and sorting by it would light the board up in move order.
+  out.blunderSquares = risky
+    .filter((r) => r.weight > 0.005 * blindTotal)
+    .sort((a, b) => b.weight - a.weight)
+    .map((r) => r.to)
+
   return out
 }
 
