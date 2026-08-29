@@ -16,7 +16,7 @@ import { parseGamePath, streamPathFor, useRoute } from './hooks/useRoute'
 import { HORIZON_BUCKETS, type ColorMarkets } from './lib/markets'
 import { winnerMarket } from './lib/winner'
 import { emptyPortfolio, sharesForStake, trade, type Portfolio } from './lib/portfolio'
-import { settleAll, voidOpen, type Claim, type Settled } from './lib/settlement'
+import { settleAll, settlesAtPly, voidOpen, type Claim, type Settled } from './lib/settlement'
 import type { Book } from './lib/book'
 import type { Outcome } from './lib/markets'
 import { WalletPill, type ClaimableMarket } from './components/WalletPill'
@@ -26,6 +26,7 @@ import {
   deriveMarketId,
   enqueueCancel,
   enqueueResolve,
+  marketPlyFor,
   placeViaWalletOracle,
   useWallet,
 } from './lib/wallet'
@@ -86,14 +87,14 @@ export function App() {
     const won: ClaimableMarket[] = []
     for (const s of closed) {
       const p = s.position
-      const marketId = deriveMarketId(p.gameId, p.openedAtPly, p.claim)
+      const marketId = deriveMarketId(p.gameId, marketPlyFor(p.claim, p.openedAtPly, p.settlesAtPly), p.claim)
       if (s.voided) {
         // The board never answered, so the vault refunds instead of resolving.
         enqueueCancel(marketId)
         continue
       }
       enqueueResolve(marketId, canonicalWon(p.claim, p.side, s.won))
-      if (s.won) won.push({ marketId, label: p.label })
+      if (s.won && !won.some((x) => x.marketId === marketId)) won.push({ marketId, label: p.label })
     }
     if (won.length > 0) {
       setClaimable((c) => [...won.filter((n) => !c.some((x) => x.marketId === n.marketId)), ...c])
@@ -147,10 +148,10 @@ export function App() {
             ` @ ${result.avgPrice.toFixed(1)}¢ — $${((result.filled * result.avgPrice) / 100).toFixed(2)}`,
       )
       if (!result.rejected && result.filled > 0 && walletRef.current.account) {
-        void placeViaWalletOracle(
-          { gameId: req.gameId, openedAtPly: req.ply, claim, side: req.side },
-          STAKE_WEI,
-        ).catch((err) => console.warn(`[chain] mirror fill: ${String((err as { message?: string } | null)?.message ?? err)}`))
+        const marketPly = marketPlyFor(claim, req.ply, settlesAtPly(claim, req.ply, req.depth))
+        void placeViaWalletOracle({ gameId: req.gameId, marketPly, claim, side: req.side }, STAKE_WEI).catch((err) =>
+          console.warn(`[chain] mirror fill: ${String((err as { message?: string } | null)?.message ?? err)}`),
+        )
       }
     },
     [portfolio, stake],

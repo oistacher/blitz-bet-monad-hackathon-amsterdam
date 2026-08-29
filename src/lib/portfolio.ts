@@ -75,16 +75,20 @@ export function trade(portfolio: Portfolio, book: Book, req: TradeRequest): Trad
   }
 
   const settles = settlesAtPly(req.claim, req.ply, req.depth)
-  // Only merge into a position from the same game that settles on the same ply.
-  // Two bets on the same outcome from different moves would otherwise average
-  // into one that resolves against the wrong board — and "White wins" carries
-  // the same outcome id in every game on the index, so without the game guard a
-  // bet placed from the lobby would fold into a bet on somebody else entirely.
+  // Only merge into a position from the same game, opened on the same ply,
+  // that settles on the same ply. Two bets on the same outcome from different
+  // moves would otherwise average into one that resolves against the wrong
+  // board — and "White wins" carries the same outcome id in every game on the
+  // index, so without the game guard a bet placed from the lobby would fold
+  // into a bet on somebody else entirely. The opened-ply guard keeps every
+  // fill inside the one on-chain market it was mirrored to: a ply-5 two-ply
+  // bet and a ply-6 one-ply bet settle together but live in different vaults.
   const existing = portfolio.positions.find(
     (p) =>
       p.gameId === req.gameId &&
       p.outcomeId === req.outcomeId &&
       p.side === req.side &&
+      p.openedAtPly === req.ply &&
       p.settlesAtPly === settles,
   )
   const positions = existing

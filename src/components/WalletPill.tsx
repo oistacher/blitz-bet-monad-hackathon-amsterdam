@@ -5,6 +5,7 @@ import {
   connectWallet,
   ensureMonadChain,
   fetchWalletBalance,
+  marketExists,
   useWallet,
 } from '../lib/wallet'
 
@@ -74,17 +75,23 @@ export function WalletPill({ claimable, onClaimed }: WalletPillProps) {
   const claimAll = async () => {
     setBusy(true)
     setError(null)
+    let pending = 0
     try {
       for (const m of claimable) {
         try {
           const hash = await claimMarketOnChain(m.marketId)
-          if (hash) onClaimed(m.marketId)
+          if (hash || !(await marketExists(m.marketId))) onClaimed(m.marketId)
+          else pending += 1
         } catch (err) {
+          pending += 1
           console.warn(`[chain] claim ${m.marketId}: ${String((err as { message?: string } | null)?.message ?? err)}`)
         }
       }
     } finally {
       setBusy(false)
+      // A market claims as nothing until its resolve lands, up to a minute
+      // after the board answered — say so instead of silently doing nothing.
+      if (pending > 0) setError(`${pending} still resolving — try again in a minute`)
     }
   }
 
@@ -104,7 +111,13 @@ export function WalletPill({ claimable, onClaimed }: WalletPillProps) {
   return (
     <span className="chain">
       {wrongChain ? (
-        <button type="button" className="chain__warn" onClick={connect} title="Switch back to Monad testnet">
+        <button
+          type="button"
+          className="chain__warn"
+          onClick={connect}
+          disabled={busy}
+          title="Switch back to Monad testnet"
+        >
           wrong chain
         </button>
       ) : (
@@ -115,10 +128,17 @@ export function WalletPill({ claimable, onClaimed }: WalletPillProps) {
         </span>
       )}
       {claimable.length > 0 && (
-        <button type="button" className="chain__claim" onClick={claimAll} disabled={busy || wrongChain}>
+        <button
+          type="button"
+          className="chain__claim"
+          onClick={claimAll}
+          disabled={busy || wrongChain}
+          title={error ?? undefined}
+        >
           {busy ? 'claiming…' : `claim ${claimable.length}`}
         </button>
       )}
+      {error && claimable.length > 0 && <span className="chain__note">{error}</span>}
     </span>
   )
 }

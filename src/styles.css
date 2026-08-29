@@ -404,6 +404,7 @@ h1, h2, h3, p, ol, ul { margin: 0; padding: 0; list-style: none; }
 }
 .chain__dot { width: 7px; height: 7px; border-radius: 50%; background: var(--yes); }
 .chain__mon { color: var(--text-2); font-variant-numeric: tabular-nums; }
+.chain__note { color: var(--text-3); font-size: 12px; letter-spacing: -0.1px; white-space: nowrap; }
 
 .stake__presets { display: flex; align-items: center; gap: 2px; }
 .stake__preset {

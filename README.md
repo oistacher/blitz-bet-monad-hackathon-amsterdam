@@ -9,8 +9,10 @@ right half is three markets priced continuously on it.
 
 | Market | Outcomes | How it is priced |
 | --- | --- | --- |
-| **Capture** | Yes / No | Policy mass on moves that take something |
-| **Piece** | ♙ ♘ ♗ ♖ ♕ ♔ | Policy mass grouped by moving piece, for either player |
+| **Winner** | White / Draw / Black | Elo prior + per-speed draw rate + material, in log-odds |
+| **Capture** (per player) | Yes / No | Policy mass on moves that take something |
+| **Blunder** (per player) | Yes / No | Blindness-mixture over moves that shed > 2 pawns net |
+| **Piece** (per player) | ♙ ♘ ♗ ♖ ♕ ♔ | Policy mass grouped by moving piece |
 | **Next check** | 1–2 / 3–5 / 6–10 / 11+ plies | Monte-Carlo rollout to the next check or mate |
 
 The **Piece** market has a toggle for whose move you are betting on. When you
@@ -90,16 +92,15 @@ as the relay so the demo works identically in dev and production.
 
 ```
 server/          Express: Lichess NDJSON → SSE, plus the replay driver
-  lichess.js     endpoints, headers, backoff
+  lichess.js     endpoints, headers, backoff — the lobby's second hop for ratings
   position.js    FEN normalisation — the TV feed and the game stream disagree
   demo.js        PGN → per-ply frames with plausible clocks
-  onchain.js     viem vault client + house/sim ledger — fallback, gated off
-  settle.js      the paper settlement rules, ported for the oracle
+  onchain.js     legacy custodial mirror — kept for reference, not mounted
 contracts/       ParimutuelMarket.sol (Foundry) — the frozen binary vault
-src/lib/         policy.ts · markets.ts · book.ts · portfolio.ts · chain.ts · wallet.ts
+src/lib/         policy.ts · markets.ts · book.ts · portfolio.ts · winner.ts · settlement.ts · wallet.ts
 src/workers/     pricing.worker.ts — everything expensive, off the main thread
-src/components/  Board · Pieces · Market · OrderBook · EdgeMeter · OnchainBar · …
-scripts/         bench.ts · onchain_e2e.mjs · wallet_e2e.mjs — model output; sim fallback; browser-oracle loop
+src/components/  Board · Pieces · Market · Lobby · Header · WalletPill · Result · …
+scripts/         bench.ts · wallet_e2e.mjs — model output; the browser-oracle loop against anvil
 ```
 
 No CDN and no web fonts: the piece set is drawn in `src/components/Pieces.tsx`,
@@ -122,12 +123,19 @@ the UI above it changing. And it did.
 
 Every position is mirrored onto a binary parimutuel vault on Monad
 (`contracts/src/ParimutuelMarket.sol`, Foundry — one contract, frozen): each
-click on an outcome is one binary market — "next move captures?", "is the
-moving piece X?", "does the next check land in this window?" — with YES/NO
-pools. Selling an outcome is buying its complement, so a sell maps to the NO
-pool of the same market. `marketId` is a 64-bit truncate of
-`keccak(gameId | ply | claim)`, so the same question from the same board is
-always the same market.
+question is one binary market with YES/NO pools — "does White's next move
+capture?", "does Black blunder?", "is the moving piece X?", "does the next
+check land in this window?", "does White win?". A bet on *no* is a NO stake
+in the same pool as the *yes* money, not a market of its own, and a sell maps
+to the complement the same way — that is what makes it a parimutuel rather
+than a pile of one-sided pots.
+
+`marketId` is a 64-bit truncate of `keccak(gameId | ply | claimKey)` where
+the ply is the one the question is *about*: per-move claims key on the ply of
+the move that answers them (a two-ply bet placed before the reply and a
+one-ply bet placed after it join the same pool), a check-horizon window keys
+on the ply it opened from, and the winner market keys on ply 0 — one pool per
+game per outcome, shared by the lobby and the game page.
 
 The demo is **serverless**: your MetaMask wallet is the vault's oracle. The
 browser signs every on-chain op itself — `createMarket` the moment a bet needs
@@ -141,6 +149,12 @@ oracle — see `shared/deployment.json`. The frontend reads the vault address
 from `VITE_MARKET_ADDRESS` (default: the deployed address) and the RPC from
 `VITE_MONAD_RPC_URL` (default: `https://testnet-rpc.monad.xyz`).
 
+The oracle is a single address (plus the owner as fallback): only that wallet
+can create, resolve and cancel markets, so the demo runs on the team wallet.
+Any other wallet can still `placeBet` and `claimReward` against markets the
+oracle opens. To hand the oracle to a different wallet, the owner calls
+`setOracle`, or redeploy with `contracts/script/Deploy.s.sol`.
+
 ```bash
 npm run dev          # feed + app; connect MetaMask to bet on-chain
 ```
@@ -150,6 +164,13 @@ and a `claimReward` when it settles). Markets resolve ~60s after they open —
 the betting window is fixed at creation and cannot be extended. The paper book
 above the bar is always the app's truth; the on-chain mirror is best-effort
 and never blocks a trade.
+
+Demo-scope honesty, so nobody is surprised on stage: the claim list lives in
+React state and does not survive a reload (unclaimed payouts stay on the
+vault — `getClaimable` still reports them); a game left before it ends stops
+settling, so its open markets sit on the vault until the oracle cancels them
+by hand; and a lobby bet on a live game only ever settles if somebody keeps
+that game's page open to the end.
 
 The old custodial mirror (`server/onchain.js` + `/api/onchain/*`) is kept as a
 fallback but gated behind `ONCHAIN_API=1`; it is off by default.
