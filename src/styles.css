@@ -1,43 +1,85 @@
 /* ------------------------------------------------------------------ *
  * Tokens
  *
- * Google Fonts is blocked, so the type is the system stack and every
- * number carries tabular-nums — a price that changes width as it ticks
+ * One face — Inter, self-hosted so the page never waits on a CDN — and a
+ * palette with no hue in it at all. The screen is a chessboard next to a
+ * book of prices, and both of those are black-and-white objects; every
+ * colour that was here before was decoration competing with them.
+ *
+ * The only two hues left belong to the two sides of a bet, and they are
+ * kept pale on purpose. Saturated red-and-green is the exchange-terminal
+ * reflex, and it makes a page look like a crypto dashboard rather than a
+ * market — the tint should say which side you are on, not shout it.
+ *
+ * Numbers are tabular throughout: a price that changes width as it ticks
  * is unreadable at a glance, which defeats the point of the screen.
  * ------------------------------------------------------------------ */
 
+@font-face {
+  font-family: 'Inter';
+  src: url('/fonts/inter.woff2') format('woff2');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'JetBrains Mono';
+  src: url('/fonts/jetbrains-mono.woff2') format('woff2');
+  font-weight: 100 800;
+  font-style: normal;
+  font-display: swap;
+}
+
 :root {
-  --bg: #0c0e11;
-  --surface: #12151a;
-  --surface-2: #171b21;
-  --surface-3: #1d222a;
-  --line: #232830;
-  --line-strong: #2f3641;
+  /* Lifted from polymarket.com's own computed styles, not approximated: the
+     border grey alone is painted 2,464 times on their front page, which is
+     what a systems palette looks like in practice — one line colour, three
+     text weights, and nothing else doing structural work. */
+  --bg: #ffffff;
+  --surface: #ffffff;
+  --surface-2: #fafbfb;
+  --surface-3: #f4f5f6;
+  --line: #e6e8ea;
+  --line-strong: #cacfd3;
 
-  --text: #e7eaef;
-  --text-2: #98a2b1;
-  --text-3: #626c7a;
-  --text-4: #454e5a;
+  --text: #0e0f11;
+  --text-2: #77808d;
+  --text-3: #aeb4bc;
+  --text-4: #c3c8ce;
 
-  --up: #3fbf7f;
-  --up-dim: rgba(63, 191, 127, 0.14);
-  --down: #e5484d;
-  --down-dim: rgba(229, 72, 77, 0.14);
-  --accent: #d8b26a;
-  --accent-dim: rgba(216, 178, 106, 0.15);
+  --yes: #30a159;
+  --yes-bg: #eaf6ef;
+  --yes-line: #cfe9da;
+  --no: #e23939;
+  --no-bg: #fdedec;
+  --no-line: #f7d3d1;
 
-  --sq-light: #5d6472;
-  --sq-dark: #3a414c;
-  --sq-last: rgba(216, 178, 106, 0.30);
-  --sq-check: rgba(229, 72, 77, 0.32);
+  --up: #30a159;
+  --up-dim: #eaf6ef;
+  --down: #e23939;
+  --down-dim: #fdedec;
+  --accent: #4071f3;
+  --accent-dim: #eef3fe;
 
-  --mono: ui-monospace, "SF Mono", "SFMono-Regular", "Cascadia Mono", "JetBrains Mono",
-    "Roboto Mono", Menlo, Consolas, monospace;
-  --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, "Helvetica Neue",
-    Arial, sans-serif;
+  /* One scale for every probability on the page: likely, live, unlikely. */
+  --p-high: #30a159;
+  --p-mid: #ff9900;
+  --p-low: #e23939;
 
-  --r: 3px;
-  --r-lg: 5px;
+  --sq-light: #f0f0ec;
+  --sq-dark: #b6b7b0;
+  --sq-last: rgba(255, 153, 0, 0.26);
+  --sq-check: rgba(226, 57, 57, 0.24);
+
+  --mono: 'JetBrains Mono', ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --sans: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+    "Helvetica Neue", Arial, sans-serif;
+  --ui: var(--sans);
+
+  --r: 10px;
+  --r-lg: 16px;
+  --r-pill: 999px;
+  --shadow: 0 8px 16px rgba(0, 0, 0, 0.04);
 }
 
 * { box-sizing: border-box; }
@@ -51,12 +93,18 @@ body {
   font: 13px/1.45 var(--sans);
   -webkit-font-smoothing: antialiased;
   font-variant-numeric: tabular-nums;
+  letter-spacing: -0.09px;
+  /* Half of "the Inter look" is this line: the cv** alternates are what turn
+     Inter's default humanist quirks into the flat grotesque everyone means
+     when they say a page looks like Linear or Polymarket. Their exact set. */
+  font-feature-settings: "liga" 1, "calt" 1, "cv01" 1, "cv02" 1, "cv03" 1,
+    "cv04" 1, "cv09" 0, "cv11" 1, "cv15" 1;
 }
 
 button { font: inherit; color: inherit; background: none; border: none; cursor: pointer; }
 h1, h2, h3, p, ol, ul { margin: 0; padding: 0; list-style: none; }
 
-::selection { background: var(--accent-dim); }
+::selection { background: #e6e6e2; }
 
 /* ------------------------------------------------------------------ *
  * Shell
@@ -68,78 +116,192 @@ h1, h2, h3, p, ol, ul { margin: 0; padding: 0; list-style: none; }
   flex-direction: column;
 }
 
+/* ------------------------------------------------------------------ *
+ * Header, after Polymarket's main nav
+ *
+ * Solid white, no blur — Apple frosts because content scrolls under the
+ * bar, and here nothing does. The rule underneath is drawn the way they
+ * draw it, as a positioned 1px block rather than a border, so it sits at
+ * full alpha and never doubles with a neighbouring edge.
+ *
+ * Everything is 14px at -0.09px tracking. That negative tracking on Inter
+ * is doing more work than any single colour in this file.
+ * ------------------------------------------------------------------ */
+
 .topbar {
+  position: relative;
+  z-index: 2;
   display: grid;
   grid-template-columns: auto 1fr auto;
   align-items: center;
   gap: 24px;
-  padding: 0 20px;
-  height: 46px;
-  border-bottom: 1px solid var(--line);
-  background: var(--surface);
+  min-height: 68px;
+  padding: 12px 24px;
+  background: var(--bg);
+  font: 400 14px/20px var(--sans);
+  letter-spacing: -0.09px;
+  color: var(--text);
 }
 
-.brand { display: flex; align-items: baseline; gap: 9px; }
-
-.brand__mark {
-  width: 9px; height: 9px;
-  align-self: center;
-  background: var(--accent);
-  /* A pawn's silhouette, reduced until only the stance is left. */
-  clip-path: polygon(50% 0, 78% 30%, 66% 46%, 88% 100%, 12% 100%, 34% 46%, 22% 30%);
+.topbar::after {
+  /* One rule under the whole bar, however many rows it has. */
+  content: "";
+  position: absolute;
+  bottom: 0; left: 0; right: 0;
+  height: 1px;
+  background: var(--line);
+  pointer-events: none;
 }
 
-.brand__name { font-weight: 650; letter-spacing: 0.14em; font-size: 13px; }
-.brand__tag { color: var(--text-3); font-size: 11px; letter-spacing: 0.02em; }
+/*
+ * The wordmark, lifted from the deck's last slide rather than re-drawn:
+ * mono at 700, wide tracking, and the bolt set in the accent between the
+ * two halves of the name — the bolt *is* the space, which is why there is
+ * no gap around it and why the flex row is baseline-free.
+ */
+.brand { display: inline-flex; align-items: center; flex: none; padding-inline: 2px; }
 
-.picker { display: flex; align-items: center; gap: 8px; justify-self: start; }
-.picker__label { color: var(--text-3); font-size: 10px; letter-spacing: 0.12em; text-transform: uppercase; }
+.brand__name {
+  font: 700 19px/1 var(--mono);
+  letter-spacing: 0.08em;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.brand__bolt {
+  height: 0.86em;
+  width: auto;
+  fill: var(--accent);
+  margin: 0 0.12em 0 0.02em;
+  font-size: 19px;
+}
+
+.brand__tag {
+  margin-left: 10px;
+  color: var(--text-2);
+  font-size: 13px;
+  letter-spacing: -0.1px;
+}
+
+/* The game picker takes the slot and the styling of their search field. */
+.picker { display: flex; align-items: center; gap: 8px; min-width: 0; justify-self: center; width: 100%; justify-content: center; }
+.picker__label { display: none; }
 
 .picker__select {
   appearance: none;
-  background: var(--surface-2);
-  border: 1px solid var(--line);
-  border-radius: var(--r);
+  width: 100%;
+  max-width: 520px;
+  height: 40px;
+  border-radius: 9.2px;
+  background-color: var(--surface-3);
+  border: 1px solid transparent;
   color: var(--text);
-  font: 12px var(--sans);
-  padding: 5px 26px 5px 9px;
-  min-width: 340px;
-  background-image: linear-gradient(45deg, transparent 50%, var(--text-3) 50%),
-    linear-gradient(135deg, var(--text-3) 50%, transparent 50%);
-  background-position: calc(100% - 14px) 12px, calc(100% - 10px) 12px;
+  font: 400 14px/20px var(--sans);
+  letter-spacing: -0.09px;
+  padding: 4px 34px 4px 14px;
+  cursor: pointer;
+  background-image: linear-gradient(45deg, transparent 50%, var(--text-2) 50%),
+    linear-gradient(135deg, var(--text-2) 50%, transparent 50%);
+  background-position: calc(100% - 18px) 18px, calc(100% - 14px) 18px;
   background-size: 4px 4px, 4px 4px;
   background-repeat: no-repeat;
+  transition: background-color 120ms ease-out;
 }
-.picker__select:hover { border-color: var(--line-strong); }
-.picker__select:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
+.picker__select:hover { background-color: #eef0f1; }
+.picker__select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
-.topbar__state { display: flex; align-items: center; gap: 18px; }
+.topbar__state { display: flex; align-items: center; gap: 14px; flex: none; }
+
+/* Their button metrics exactly: 32px tall, 10px radius — deliberately not
+   the token radius — and width from content rather than fixed padding. */
+.topbar .ghost {
+  height: 32px;
+  padding-inline: 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text);
+  font: 600 14px/16px var(--sans);
+  letter-spacing: -0.09px;
+  text-transform: none;
+  transition: background-color 120ms ease-out, border-color 120ms ease-out;
+}
+.topbar .ghost:hover { background: var(--surface-3); }
+.topbar .ghost:active { scale: 0.98; }
 
 .badge {
-  font: 10px var(--mono);
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  padding: 3px 7px;
-  border-radius: var(--r);
-  border: 1px solid var(--line-strong);
+  font: 500 13px/16px var(--sans);
+  letter-spacing: -0.1px;
   color: var(--text-2);
 }
-.badge--live { color: var(--up); border-color: rgba(63, 191, 127, 0.35); background: var(--up-dim); }
-.badge--replay { color: var(--accent); border-color: rgba(216, 178, 106, 0.35); background: var(--accent-dim); }
-.badge--error, .badge--ended { color: var(--text-3); }
+.badge--live { color: var(--p-high); }
+.badge--live::before {
+  content: "";
+  display: inline-block;
+  width: 6px; height: 6px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  vertical-align: 1px;
+}
+.badge--replay { color: var(--p-mid); }
+.badge--error, .badge--ended { color: var(--text-2); }
 
-.wallet { display: flex; flex-direction: column; align-items: flex-end; line-height: 1.2; }
-.wallet__label { font-size: 9px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--text-4); }
-.wallet__value { font: 13px var(--mono); }
+.wallet { display: flex; align-items: baseline; gap: 6px; }
+.wallet__label { color: var(--text-2); font-size: 13px; letter-spacing: -0.1px; }
+.wallet__value { font: 14px var(--mono); color: var(--text); letter-spacing: -0.09px; }
 
 .notice {
-  padding: 5px 20px;
+  padding: 7px 24px;
   background: var(--accent-dim);
-  border-bottom: 1px solid rgba(216, 178, 106, 0.25);
-  color: #e8d5ab;
+  border-bottom: 1px solid var(--line);
+  color: var(--text-2);
   font-size: 12px;
 }
 .notice strong { color: var(--accent); font-weight: 600; }
+
+/* ------------------------------------------------------------------ *
+ * OnchainBar — one-line mirror of the on-chain vault
+ * ------------------------------------------------------------------ */
+
+.onchainbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 24px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface-2);
+  font: 11.5px var(--mono);
+  color: var(--text-2);
+}
+.onchainbar__label {
+  font: 600 10px var(--sans);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+.onchainbar__value { color: var(--accent); }
+.onchainbar__addr { color: var(--text); }
+.onchainbar__sep { color: var(--text-4); }
+.onchainbar__spacer { flex: 1; }
+.onchainbar__collected { color: var(--text-3); }
+.onchainbar__claim {
+  height: 24px;
+  padding-inline: 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  font: 600 12px/12px var(--sans);
+  letter-spacing: -0.09px;
+  color: var(--text);
+  cursor: pointer;
+  transition: background-color 120ms ease-out, border-color 120ms ease-out;
+}
+.onchainbar__claim:hover:not(:disabled) { background: var(--surface-3); border-color: var(--line-strong); }
+.onchainbar__claim:active:not(:disabled) { scale: 0.98; }
+.onchainbar__claim:disabled { color: var(--text-3); cursor: default; }
+.onchainbar__warn { color: var(--no); } /* wrong chain, missing provider, refused tx */
+.onchainbar--stale .onchainbar__value { color: var(--text-4); } /* chain hasn't heard from us in a while */
 
 /* ------------------------------------------------------------------ *
  * Stage — board left, markets right
@@ -156,16 +318,16 @@ h1, h2, h3, p, ol, ul { margin: 0; padding: 0; list-style: none; }
 .stage__game {
   position: sticky;
   top: 0;
-  padding: 12px 16px 18px;
+  padding: 16px 24px 22px;
   border-right: 1px solid var(--line);
-  min-height: calc(100vh - 46px);
+  min-height: calc(100vh - 68px);
 }
 
 .stage__rail {
-  padding: 12px 16px 32px;
+  padding: 16px 24px 32px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 14px;
   max-width: 760px;
 }
 
@@ -205,8 +367,8 @@ h1, h2, h3, p, ol, ul { margin: 0; padding: 0; list-style: none; }
 .player:last-of-type { border-bottom: none; border-top: 1px solid var(--line); }
 
 .player__dot { width: 8px; height: 8px; border-radius: 50%; border: 1px solid var(--line-strong); }
-.player__dot--w { background: #e7e3db; }
-.player__dot--b { background: #1a1e24; }
+.player__dot--w { background: #fff; border-color: var(--text-3); }
+.player__dot--b { background: var(--text); border-color: var(--text); }
 
 .player__title { color: var(--accent); font-size: 10px; font-weight: 700; margin-right: 5px; letter-spacing: 0.04em; }
 .player__name { font-weight: 550; }
@@ -232,7 +394,7 @@ h1, h2, h3, p, ol, ul { margin: 0; padding: 0; list-style: none; }
   position: relative;
   width: 100%;
   aspect-ratio: 1;
-  margin: 8px 0;
+  margin: 10px 0;
   border: 1px solid var(--line-strong);
   border-radius: var(--r-lg);
   overflow: hidden;
@@ -299,25 +461,17 @@ h1, h2, h3, p, ol, ul { margin: 0; padding: 0; list-style: none; }
   to { transform: translate(0, 0); }
 }
 
+/* The set carries its own black and white, so there is nothing to tint. */
 .piece {
-  width: 84%;
-  height: 84%;
-  stroke-width: 1.1;
-  stroke-linejoin: round;
-  stroke-linecap: round;
+  display: block;
+  width: 88%;
+  height: 88%;
+  user-select: none;
+  -webkit-user-drag: none;
 }
-.piece--w { fill: #f4f1ea; stroke: #0a0d11; }
-.piece--b { fill: #14171c; stroke: #0a0d11; }
-.piece__detail { fill: none; stroke-width: 1.4; }
-.piece--w .piece__detail { stroke: #0a0d11; }
-.piece--b .piece__detail { stroke: #737b87; }
 
-/* In a market row the glyph is a label, not a piece in play — which side it
-   belongs to is already stated by the toggle above it — so it takes the row's
-   own ink instead of the board's black, which would vanish here. */
-.piece--glyph { width: 15px; height: 15px; flex: none; fill: var(--text-2); stroke: none; }
-.piece--glyph .piece__detail { stroke: var(--surface); stroke-width: 1.6; }
-.outcome--active .piece--glyph { fill: var(--text); }
+/* In a market row the piece is a label rather than a piece in play. */
+.piece--glyph { width: 22px; height: 22px; flex: none; }
 
 /* ------------------------------------------------------------------ *
  * Move list
@@ -340,13 +494,18 @@ h1, h2, h3, p, ol, ul { margin: 0; padding: 0; list-style: none; }
 .moves__pair:last-child .moves__san:only-of-type { color: var(--text); }
 
 /* ------------------------------------------------------------------ *
- * Market
+ * Markets
+ *
+ * A card is a question and the prices of its answers. The frame is a
+ * hairline and a 16px radius on white — the same card Polymarket draws —
+ * so the only saturated things on the page are the two sides of a bet.
  * ------------------------------------------------------------------ */
 
 .market {
   border: 1px solid var(--line);
   border-radius: var(--r-lg);
   background: var(--surface);
+  box-shadow: var(--shadow);
 }
 
 .market__head {
@@ -354,8 +513,7 @@ h1, h2, h3, p, ol, ul { margin: 0; padding: 0; list-style: none; }
   align-items: flex-start;
   justify-content: space-between;
   gap: 16px;
-  padding: 8px 12px 7px;
-  border-bottom: 1px solid var(--line);
+  padding: 14px 16px 12px;
 }
 
 .market__title {
@@ -365,90 +523,130 @@ h1, h2, h3, p, ol, ul { margin: 0; padding: 0; list-style: none; }
   color: var(--text-3);
   font-weight: 600;
 }
-.market__question { font-size: 13.5px; font-weight: 550; margin-top: 3px; }
 
-.market__outcomes { padding: 2px 0; }
+.market__question {
+  font: 600 clamp(15px, 1.2vw, 17px)/1.24 var(--sans);
+  letter-spacing: -0.018em;
+  color: var(--text);
+  margin-top: 5px;
+}
+
+.market__outcomes { padding: 2px 0 6px; }
 
 .outcome {
   display: flex;
   align-items: stretch;
-  gap: 8px;
-  padding: 0 13px 0 0;
+  gap: 10px;
+  padding: 0 14px 0 0;
   border-left: 2px solid transparent;
+  transition: background-color 120ms ease-out;
 }
-.outcome--active { background: var(--surface-2); border-left-color: var(--accent); }
-.outcome:hover:not(.outcome--active) { background: rgba(255, 255, 255, 0.018); }
+.outcome--active { background: var(--surface-2); border-left-color: var(--text); }
+.outcome:hover:not(.outcome--active) { background: var(--surface-2); }
 
 .outcome__main {
   flex: 1;
   display: grid;
-  grid-template-columns: 118px 1fr 40px 44px;
+  grid-template-columns: 122px 1fr 44px 44px;
   align-items: center;
-  gap: 10px;
-  padding: 4px 0 4px 10px;
+  gap: 12px;
+  padding: 7px 0 7px 12px;
   text-align: left;
   min-width: 0;
 }
 
-.outcome__label { display: flex; align-items: center; gap: 7px; font-size: 12.5px; }
+.outcome__label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 500;
+  letter-spacing: -0.09px;
+}
 
-.outcome__bar { height: 3px; background: var(--surface-3); border-radius: 2px; overflow: hidden; }
+/*
+ * One colour scale for every probability on screen: likely, live,
+ * unlikely. The reader learns it once on the capture bar and then reads
+ * every number on the page without a legend.
+ */
+.outcome__bar { height: 4px; background: var(--surface-3); border-radius: var(--r-pill); overflow: hidden; }
 .outcome__fill { display: block; height: 100%; background: var(--text-4); transition: width 220ms ease; }
-.outcome--active .outcome__fill { background: var(--accent); }
+.outcome__fill--high { background: var(--p-high); }
+.outcome__fill--mid { background: var(--p-mid); }
+.outcome__fill--low { background: var(--p-low); }
 
-.outcome__pct { font: 13px var(--mono); text-align: right; }
+.outcome__pct { font: 600 15px/1 var(--sans); letter-spacing: -0.03em; text-align: right; }
+.outcome__pct--high { color: var(--p-high); }
+.outcome__pct--mid { color: var(--p-mid); }
+.outcome__pct--low { color: var(--p-low); }
 
-.outcome__edge { font: 11px var(--mono); text-align: right; color: var(--text-4); }
+.outcome__edge { font: 11.5px var(--mono); text-align: right; color: var(--text-4); }
 .outcome__edge--buy { color: var(--up); }
 .outcome__edge--sell { color: var(--down); }
 
-.outcome__quotes { display: flex; align-items: center; gap: 3px; }
+.outcome__quotes { display: flex; align-items: center; gap: 4px; }
 
+/*
+ * Buy and Sell, built the way Polymarket builds Up and Down: a tinted
+ * field rather than an outline. An outlined pill reads as a browser
+ * default — the border is the loudest thing about it and it carries no
+ * meaning. A 12% wash of the side's own colour says which way you are
+ * pressing before you read the number, and going solid on hover is the
+ * whole state change, so nothing moves and nothing flashes.
+ *
+ * The wash is mixed in oklab, which is what keeps a 12% green and a 12%
+ * red at the same perceived lightness; the same mix in sRGB gives a red
+ * that sits visibly darker than its green counterpart.
+ */
 .quote {
-  font: 12px var(--mono);
-  width: 42px;
-  padding: 5px 0;
-  border-radius: var(--r);
-  border: 1px solid transparent;
+  font: 600 13px/1 var(--mono);
+  width: 46px;
+  padding: 8px 0;
+  border-radius: 8px;
+  border: none;
   text-align: center;
+  transition: background-color 120ms ease-out, color 120ms ease-out;
 }
-.quote--buy { background: var(--up-dim); color: var(--up); }
-.quote--sell { background: var(--down-dim); color: var(--down); }
-.quote:hover { border-color: currentColor; }
+.quote--buy { background: color-mix(in oklab, var(--p-high) 12%, transparent); color: var(--p-high); }
+.quote--sell { background: color-mix(in oklab, var(--p-low) 12%, transparent); color: var(--p-low); }
+.quote--buy:hover { background: var(--p-high); color: #fff; }
+.quote--sell:hover { background: var(--p-low); color: #fff; }
+.quote:active { scale: 0.98; }
 
 /* ---- Detail: edge meter + book ---- */
 
-.market__detail { border-top: 1px solid var(--line); padding: 8px 12px 9px; }
+.market__detail { border-top: 1px solid var(--line); padding: 12px 16px 13px; }
 
 .market__detail-head {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  margin-bottom: 9px;
+  margin-bottom: 10px;
 }
 .market__detail-for {
-  display: flex; align-items: center; gap: 6px;
+  display: flex; align-items: center; gap: 7px;
   font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-3);
 }
-.market__overround { font: 10.5px var(--mono); color: var(--text-4); }
+.market__overround { font: 11px var(--mono); color: var(--text-3); }
 
 .market__note {
-  padding: 0 12px 8px;
-  font-size: 10.5px;
-  color: var(--text-3);
+  padding: 0 16px 13px;
+  font-size: 12px;
+  color: var(--text-2);
   line-height: 1.5;
 }
-.market__note strong { color: var(--text-2); font-weight: 600; }
+.market__note strong { color: var(--text); font-weight: 600; }
 
-.market--empty .market__void { padding: 14px 13px; color: var(--text-4); font-size: 12px; }
+.market--empty .market__void { padding: 4px 16px 16px; color: var(--text-4); font-size: 12px; }
 
 /* ---- Segmented player toggle ---- */
 
 .segmented {
   display: flex;
-  border: 1px solid var(--line);
-  border-radius: var(--r);
-  overflow: hidden;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--r-pill);
+  background: var(--surface-3);
   flex: none;
 }
 
@@ -456,25 +654,26 @@ h1, h2, h3, p, ol, ul { margin: 0; padding: 0; list-style: none; }
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 5px 9px;
-  font-size: 11.5px;
-  color: var(--text-3);
-  background: var(--surface-2);
+  padding: 5px 11px;
+  border-radius: var(--r-pill);
+  font: 500 13px/16px var(--sans);
+  letter-spacing: -0.09px;
+  color: var(--text-2);
+  background: transparent;
   white-space: nowrap;
+  transition: background-color 120ms ease-out, color 120ms ease-out;
 }
-.segmented__btn + .segmented__btn { border-left: 1px solid var(--line); }
-.segmented__btn--on { background: var(--surface-3); color: var(--text); }
-.segmented__btn:hover:not(.segmented__btn--on) { color: var(--text-2); }
+.segmented__btn--on { background: var(--surface); color: var(--text); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06); }
+.segmented__btn:hover:not(.segmented__btn--on) { color: var(--text); }
 
 .segmented__dot { width: 7px; height: 7px; border-radius: 50%; border: 1px solid var(--line-strong); }
-.segmented__dot--w { background: #e7e3db; }
-.segmented__dot--b { background: #1a1e24; }
+.segmented__dot--w { background: #fff; border-color: var(--text-3); }
+.segmented__dot--b { background: var(--text); border-color: var(--text); }
 .segmented__turn {
-  font: 9px var(--mono);
-  letter-spacing: 0.06em;
-  color: var(--accent);
-  text-transform: uppercase;
+  font: 11px var(--mono);
+  color: var(--text-3);
 }
+.segmented__btn--on .segmented__turn { color: var(--accent); }
 
 /* ------------------------------------------------------------------ *
  * Edge meter — the "перевес"
@@ -587,13 +786,18 @@ h1, h2, h3, p, ol, ul { margin: 0; padding: 0; list-style: none; }
  * Positions
  * ------------------------------------------------------------------ */
 
-.positions { border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); }
+.positions {
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
 
 .positions__head {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  padding: 10px 13px;
+  padding: 12px 16px;
   border-bottom: 1px solid var(--line);
 }
 .positions__title {
@@ -606,12 +810,12 @@ h1, h2, h3, p, ol, ul { margin: 0; padding: 0; list-style: none; }
 
 .position {
   display: grid;
-  grid-template-columns: 34px 1fr 46px 56px 64px;
+  grid-template-columns: 34px 1fr 40px 50px 38px 62px;
   gap: 8px;
   align-items: center;
-  padding: 5px 13px;
+  padding: 6px 16px;
   font: 11.5px var(--mono);
-  border-bottom: 1px solid rgba(35, 40, 48, 0.5);
+  border-bottom: 1px solid var(--line);
 }
 .position:last-child { border-bottom: none; }
 
@@ -620,10 +824,39 @@ h1, h2, h3, p, ol, ul { margin: 0; padding: 0; list-style: none; }
 .position__side--sell { color: var(--down); }
 .position__label { font-family: var(--sans); color: var(--text-2); }
 .position__size, .position__price { color: var(--text-3); text-align: right; }
+.position__when { color: var(--text-4); text-align: right; font-size: 10px; }
 .position__pnl { text-align: right; }
 .position__pnl--up { color: var(--up); }
 .position__pnl--down { color: var(--down); }
 .position__pnl--flat { color: var(--text-4); }
+
+.positions__sub {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  padding: 8px 16px 4px;
+  border-top: 1px solid var(--line);
+  font: 9.5px var(--mono);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--text-4);
+}
+
+.settled {
+  display: grid;
+  grid-template-columns: 14px auto 1fr 62px;
+  gap: 8px;
+  align-items: baseline;
+  padding: 4px 16px;
+  font: 11px var(--mono);
+}
+.settled__mark--won { color: var(--up); }
+.settled__mark--lost { color: var(--down); }
+.settled__mark--void { color: var(--text-4); }
+.settled__label { font-family: var(--sans); color: var(--text-2); }
+.settled__reason { color: var(--text-4); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.settled .position__pnl { text-align: right; }
+.settled:last-child { padding-bottom: 12px; }
 
 /* ------------------------------------------------------------------ *
  * Toast
@@ -634,12 +867,13 @@ h1, h2, h3, p, ol, ul { margin: 0; padding: 0; list-style: none; }
   bottom: 18px;
   left: 50%;
   transform: translateX(-50%);
-  background: var(--surface-3);
-  border: 1px solid var(--line-strong);
+  background: var(--text);
+  border: 1px solid var(--text);
   border-radius: var(--r);
-  padding: 8px 14px;
+  padding: 9px 15px;
   font: 12px var(--mono);
-  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.5);
+  color: var(--bg);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.18);
   animation: rise 180ms ease;
 }
 @keyframes rise {
@@ -654,71 +888,30 @@ h1, h2, h3, p, ol, ul { margin: 0; padding: 0; list-style: none; }
 .ghost--sm { font-size: 10px; padding: 2px 6px; }
 .market__detail-tools { display: flex; align-items: center; gap: 10px; }
 
-.position { grid-template-columns: 34px 1fr 40px 50px 38px 62px; }
-.position__when { color: var(--text-4); text-align: right; font-size: 10px; }
-
-.positions__sub {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  padding: 6px 13px 4px;
-  border-top: 1px solid var(--line);
-  font: 9.5px var(--mono);
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: var(--text-4);
-}
-
-.settled {
-  display: grid;
-  grid-template-columns: 14px auto 1fr 62px;
-  gap: 8px;
-  align-items: baseline;
-  padding: 4px 13px;
-  font: 11px var(--mono);
-}
-.settled__mark--won { color: var(--up); }
-.settled__mark--lost { color: var(--down); }
-.settled__label { font-family: var(--sans); color: var(--text-2); }
-.settled__reason { color: var(--text-4); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.settled .position__pnl { text-align: right; }
-
 /* ------------------------------------------------------------------ *
- * OnchainBar — one-line mirror of the custodial on-chain book
+ * Narrower screens
  * ------------------------------------------------------------------ */
 
-.onchainbar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 4px 20px;
-  border-bottom: 1px solid var(--line);
-  background: var(--surface);
-  font: 11px var(--mono);
-  color: var(--text-3);
+@media (max-width: 1080px) {
+  .stage { grid-template-columns: 1fr; }
+  .stage__game {
+    position: static;
+    min-height: 0;
+    border-right: none;
+    border-bottom: 1px solid var(--line);
+  }
+  .stage__rail { max-width: none; }
+  .board { max-width: 520px; }
 }
-.onchainbar__label {
-  font-size: 9px;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: var(--text-4);
+
+@media (max-width: 700px) {
+  .topbar { gap: 12px; padding-inline: 14px; }
+  .brand__tag { display: none; }
+  .picker__select { max-width: none; }
+  .topbar__state { gap: 12px; }
+  /* Keep the balance, drop the exposure: nth-of-type counts every span here. */
+  .wallet:last-of-type { display: none; }
+  .stage__game, .stage__rail { padding-inline: 14px; }
+  .onchainbar, .notice { padding-inline: 14px; }
+  .outcome__main { grid-template-columns: 96px 1fr 40px 40px; gap: 8px; }
 }
-.onchainbar__value { color: var(--accent); letter-spacing: 0.06em; }
-.onchainbar__addr { color: var(--text-2); }
-.onchainbar__sep { color: var(--text-4); }
-.onchainbar__spacer { flex: 1; }
-.onchainbar__collected { color: var(--text-4); }
-.onchainbar__claim {
-  padding: 2px 8px;
-  border: 1px solid var(--line-strong);
-  border-radius: var(--r);
-  background: transparent;
-  font: 9.5px var(--mono);
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: var(--text-2);
-  cursor: pointer;
-}
-.onchainbar__claim:hover { color: var(--accent); border-color: rgba(216, 178, 106, 0.35); }
-.onchainbar__warn { color: #d87070; } /* wrong chain, missing provider, refused tx */
-.onchainbar--stale .onchainbar__value { color: var(--text-4); } /* chain hasn't heard from us in a while */

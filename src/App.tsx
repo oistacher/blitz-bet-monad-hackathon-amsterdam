@@ -198,9 +198,12 @@ export function App() {
   return (
     <div className="app">
       <header className="topbar">
-        <div className="brand">
-          <span className="brand__mark" aria-hidden="true" />
-          <span className="brand__name">GAMBIT</span>
+        <div className="brand" aria-label="BlitzBet">
+          <span className="brand__name" aria-hidden="true">Blitz</span>
+          <svg className="brand__bolt" viewBox="0 0 24 44" aria-hidden="true">
+            <path d="M15.2 0 3 24.2h7.4L8.8 44 21 19.8h-7.4z" />
+          </svg>
+          <span className="brand__name" aria-hidden="true">Bet</span>
           <span className="brand__tag">live chess prediction market</span>
         </div>
 

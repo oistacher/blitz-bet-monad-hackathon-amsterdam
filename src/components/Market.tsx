@@ -4,6 +4,26 @@ import { buildBook, edgeOf, largestRemainder, overround, type Book } from '../li
 import { OrderBook } from './OrderBook'
 import { EdgeMeter } from './EdgeMeter'
 
+/**
+ * One colour scale for every probability on screen.
+ *
+ * A percentage means the same thing in the capture bar as it does in a piece
+ * row, so it should be the same colour in both — the reader learns the scale
+ * once and then reads every number on the page without a legend. Bands rather
+ * than a gradient, because the eye cannot resolve a continuous hue ramp into a
+ * value anyway, and three states is what the number is actually saying:
+ * likely, live, unlikely.
+ *
+ * The bands are set for six-way markets as much as for binaries: split six
+ * ways, a leading outcome sits near 40%, so a midpoint threshold would paint
+ * every piece red and say nothing.
+ */
+export function tone(p: number): 'high' | 'mid' | 'low' {
+  if (p >= 0.5) return 'high'
+  if (p >= 0.2) return 'mid'
+  return 'low'
+}
+
 export interface MarketProps {
   id: string
   title: string
@@ -117,9 +137,14 @@ export function Market({
                   {renderLabel ? renderLabel(outcome) : outcome.label}
                 </span>
                 <span className="outcome__bar" aria-hidden="true">
-                  <span className="outcome__fill" style={{ width: `${outcome.fair * 100}%` }} />
+                  <span
+                    className={`outcome__fill outcome__fill--${tone(outcome.fair)}`}
+                    style={{ width: `${outcome.fair * 100}%` }}
+                  />
                 </span>
-                <span className="outcome__pct">{showPct(i)}</span>
+                <span className={`outcome__pct outcome__pct--${tone(outcome.fair)}`}>
+                  {showPct(i)}
+                </span>
                 <span className={`outcome__edge outcome__edge--${edge.side}`}>
                   {edge.side === 'none' ? '' : `${edge.side === 'buy' ? '+' : '−'}${edge.cents.toFixed(1)}`}
                 </span>
