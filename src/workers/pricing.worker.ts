@@ -3,10 +3,10 @@ import { Chess } from 'chess.js'
 import {
   DEFAULT_PLAYOUTS,
   HORIZON_BUCKETS,
-  captureMarket,
   horizonOutcomes,
   horizonRollout,
-  pieceMarket,
+  marketsFor,
+  type ColorMarkets,
   type Outcome,
 } from '../lib/markets'
 
@@ -24,8 +24,6 @@ export interface PriceRequest {
   requestId: number
   fen: string
   ply: number
-  /** Which player's piece market to quote. */
-  pieceFor: 'w' | 'b'
   playouts?: number
 }
 
@@ -33,10 +31,9 @@ export type PriceResponse =
   | {
       type: 'instant'
       requestId: number
-      capture: Outcome[]
-      piece: Outcome[]
-      pieceDepth: 1 | 2
-      pieceCoverage: number
+      /** Both players are quoted every tick — the rails sit side by side. */
+      white: ColorMarkets
+      black: ColorMarkets
       legalMoves: number
       gameOver: boolean
     }
@@ -84,27 +81,23 @@ self.onmessage = (event: MessageEvent<PriceRequest>) => {
   const gameOver = chess.isGameOver()
   const legalMoves = chess.moves().length
 
-  // Markets 1 and 2 are closed-form over the exact policy — a few milliseconds.
-  const capture = gameOver ? [] : captureMarket(chess, req.ply)
-  const piece = gameOver
-    ? { outcomes: [] as Outcome[], depth: 1 as const, coverage: 0 }
-    : pieceMarket(chess, req.ply, req.pieceFor)
+  // Markets 1 and 2 are closed-form over the exact policy — a few milliseconds
+  // each, so quoting both players costs one extra ply-2 expansion per tick.
+  const shut: ColorMarkets = { capture: [], blunder: [], piece: [], depth: 1, coverage: 0 }
 
   post({
     type: 'instant',
     requestId: req.requestId,
-    capture,
-    piece: piece.outcomes,
-    pieceDepth: piece.depth,
-    pieceCoverage: piece.coverage,
+    white: gameOver ? shut : marketsFor(chess, req.ply, 'w'),
+    black: gameOver ? shut : marketsFor(chess, req.ply, 'b'),
     legalMoves,
     gameOver,
   })
 
   if (gameOver) {
     // A finished game has nothing left to quote. Returning an empty set lets
-    // every card render its settled state instead of pricing a check that can
-    // no longer happen.
+    // every card render its settled state instead of pricing a move that will
+    // never be played.
     post({ type: 'horizon', requestId: req.requestId, horizon: [], playouts: 0, mateShare: 0, done: true })
     return
   }

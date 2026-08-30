@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Chess } from 'chess.js'
+import { isBlunder } from '../lib/markets'
 import type { PlayedMove } from '../lib/settlement'
 
 export interface PlayerInfo {
@@ -38,7 +39,10 @@ export interface GameState {
   inCheck: boolean
   checkSquare: string | null
   gameOver: boolean
+  /** How it finished, in words. */
   result: string | null
+  /** How it finished, in a form settlement can act on. */
+  winner: 'w' | 'b' | 'draw' | null
 }
 
 const EMPTY: GameState = {
@@ -56,6 +60,7 @@ const EMPTY: GameState = {
   checkSquare: null,
   gameOver: false,
   result: null,
+  winner: null,
 }
 
 function kingSquare(chess: Chess, color: 'w' | 'b'): string | null {
@@ -67,13 +72,24 @@ function kingSquare(chess: Chess, color: 'w' | 'b'): string | null {
   return null
 }
 
-function describe(chess: Chess): string | null {
-  if (chess.isCheckmate()) return `${chess.turn() === 'w' ? 'Black' : 'White'} wins by checkmate`
-  if (chess.isStalemate()) return 'Draw — stalemate'
-  if (chess.isInsufficientMaterial()) return 'Draw — insufficient material'
-  if (chess.isThreefoldRepetition()) return 'Draw — threefold repetition'
-  if (chess.isDrawByFiftyMoves()) return 'Draw — fifty-move rule'
-  if (chess.isDraw()) return 'Draw'
+/**
+ * The ending, said twice: once for a reader and once for settlement.
+ *
+ * The two have to come off the same board in the same breath. Deriving the
+ * winner from the sentence afterwards is how the result market came to never
+ * pay out at all — the parser was looking for a `1-0` scoreline that this
+ * stream has never once sent.
+ */
+function describe(chess: Chess): { text: string; winner: 'w' | 'b' | 'draw' } | null {
+  if (chess.isCheckmate()) {
+    const winner = chess.turn() === 'w' ? 'b' : 'w'
+    return { text: `${winner === 'w' ? 'White' : 'Black'} wins by checkmate`, winner }
+  }
+  if (chess.isStalemate()) return { text: 'Draw — stalemate', winner: 'draw' }
+  if (chess.isInsufficientMaterial()) return { text: 'Draw — insufficient material', winner: 'draw' }
+  if (chess.isThreefoldRepetition()) return { text: 'Draw — threefold repetition', winner: 'draw' }
+  if (chess.isDrawByFiftyMoves()) return { text: 'Draw — fifty-move rule', winner: 'draw' }
+  if (chess.isDraw()) return { text: 'Draw', winner: 'draw' }
   return null
 }
 
@@ -119,10 +135,33 @@ export function useGameStream(path: string | null): GameState {
           board.load(data.fen) // we joined mid-game, or missed a frame
         }
       }
+      // Stamp the blunder verdict here, because this is the only place that
+      // still has the position the move was played from. Settlement is handed
+      // a move list with no board, so without this the market could only ever
+      // settle "no blunder" — a bet on Yes would never pay, which is worse
+      // than not quoting it. Step back one ply, judge, step forward again:
+      // one probe per move, against the same definition the market quotes.
+      let blunder: boolean | undefined
+      if (played) {
+        try {
+          board.undo()
+          blunder = isBlunder(board, played)
+        } catch {
+          blunder = undefined
+        } finally {
+          try {
+            board.move({ from: played.from, to: played.to, promotion: played.promotion })
+          } catch {
+            board.load(data.fen)
+          }
+        }
+      }
+
       const san = played?.san ?? null
       if (board.fen() !== data.fen) board.load(data.fen)
 
       const over = board.isGameOver()
+      const ending = over ? describe(board) : null
       setState((prev) => {
         const ply = data.ply ?? prev.ply + 1
         const move: PlayedMove | null = played
@@ -133,6 +172,7 @@ export function useGameStream(path: string | null): GameState {
               color: played.color,
               captured: Boolean(played.captured),
               check: played.san.endsWith('+') || played.san.endsWith('#'),
+              blunder,
             }
           : null
         return {
@@ -147,7 +187,8 @@ export function useGameStream(path: string | null): GameState {
         inCheck: board.inCheck(),
         checkSquare: board.inCheck() ? kingSquare(board, board.turn()) : null,
         gameOver: over,
-        result: over ? describe(board) : prev.result,
+        result: ending ? ending.text : prev.result,
+        winner: ending ? ending.winner : prev.winner,
         status: over ? 'ended' : 'live',
         }
       })

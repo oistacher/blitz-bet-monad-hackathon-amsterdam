@@ -11,6 +11,10 @@ import { settlesAtPly } from './settlement'
  */
 
 export interface Position {
+  /** `source:id` of the game this was bet on. */
+  gameId: string
+  /** How that game reads on a receipt, once you have left it. */
+  gameLabel: string
   outcomeId: string
   marketId: string
   label: string
@@ -34,6 +38,8 @@ export const STARTING_CASH = 1000_00 // cents
 export const emptyPortfolio = (): Portfolio => ({ cash: STARTING_CASH, positions: [] })
 
 export interface TradeRequest {
+  gameId: string
+  gameLabel: string
   marketId: string
   outcomeId: string
   label: string
@@ -69,11 +75,17 @@ export function trade(portfolio: Portfolio, book: Book, req: TradeRequest): Trad
   }
 
   const settles = settlesAtPly(req.claim, req.ply, req.depth)
-  // Only merge into a position that settles on the same ply — otherwise two
-  // bets on the same outcome from different moves would average into one that
-  // resolves against the wrong board.
+  // Only merge into a position from the same game that settles on the same ply.
+  // Two bets on the same outcome from different moves would otherwise average
+  // into one that resolves against the wrong board — and "White wins" carries
+  // the same outcome id in every game on the index, so without the game guard a
+  // bet placed from the lobby would fold into a bet on somebody else entirely.
   const existing = portfolio.positions.find(
-    (p) => p.outcomeId === req.outcomeId && p.side === req.side && p.settlesAtPly === settles,
+    (p) =>
+      p.gameId === req.gameId &&
+      p.outcomeId === req.outcomeId &&
+      p.side === req.side &&
+      p.settlesAtPly === settles,
   )
   const positions = existing
     ? portfolio.positions.map((p) =>
@@ -88,6 +100,8 @@ export function trade(portfolio: Portfolio, book: Book, req: TradeRequest): Trad
     : [
         ...portfolio.positions,
         {
+          gameId: req.gameId,
+          gameLabel: req.gameLabel,
           outcomeId: req.outcomeId,
           marketId: req.marketId,
           label: req.label,
@@ -108,6 +122,36 @@ export function trade(portfolio: Portfolio, book: Book, req: TradeRequest): Trad
   }
 }
 
+/**
+ * How many shares a cash stake buys.
+ *
+ * Everything below this line is denominated in shares, because that is what
+ * settles: a share pays 100¢ or nothing. Nobody thinks in shares, though —
+ * they think "I'll put ten dollars on it" — so the ticket the UI carries is
+ * cash, and this is the one place it turns into size.
+ *
+ * The size has to be found by walking the book rather than by dividing the
+ * stake by the touch. A cheap outcome has a thin top level, and dividing by
+ * the best offer sizes an order that eats four levels behind it: a ten-dollar
+ * ticket on a 2¢ tail came back filled at 2.6¢ and cost thirteen. The stake is
+ * a budget, so it is spent level by level, and it is a ceiling rather than a
+ * target — one share is the floor, because an order for none is not an answer.
+ */
+export function sharesForStake(book: Book, side: 'buy' | 'sell', stakeCents: number): number {
+  const levels = side === 'buy' ? book.asks : book.bids
+  let budget = stakeCents
+  let shares = 0
+  for (const level of levels) {
+    const perShare = side === 'buy' ? level.price : 100 - level.price
+    if (perShare <= 0) break
+    const take = Math.min(level.size, Math.floor(budget / perShare))
+    if (take <= 0) break
+    shares += take
+    budget -= take * perShare
+  }
+  return Math.max(1, shares)
+}
+
 /** Mark a position against the model's current fair value, in cents. */
 export function unrealised(position: Position, fair: number): number {
   const markPrice = fair * 100
@@ -115,6 +159,10 @@ export function unrealised(position: Position, fair: number): number {
     ? (markPrice - position.avgPrice) * position.shares
     : (position.avgPrice - markPrice) * position.shares
 }
+
+/** Cents as a signed amount of money. One rule, so two panels cannot disagree. */
+export const signedMoney = (cents: number) =>
+  `${cents >= 0 ? '+' : '−'}$${Math.abs(cents / 100).toFixed(2)}`
 
 export function exposure(portfolio: Portfolio): number {
   return portfolio.positions.reduce(

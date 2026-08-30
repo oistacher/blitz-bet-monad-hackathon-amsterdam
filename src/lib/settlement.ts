@@ -12,9 +12,11 @@ import type { Position, Portfolio } from './portfolio'
  */
 
 export type Claim =
-  | { kind: 'capture'; want: boolean }
+  | { kind: 'capture'; want: boolean; color: 'w' | 'b' }
+  | { kind: 'blunder'; want: boolean; color: 'w' | 'b' }
   | { kind: 'piece'; want: string; color: 'w' | 'b' }
   | { kind: 'horizon'; from: number; to: number | null }
+  | { kind: 'winner'; want: 'w' | 'b' | 'draw' }
 
 export interface PlayedMove {
   ply: number
@@ -23,11 +25,34 @@ export interface PlayedMove {
   color: 'w' | 'b'
   captured: boolean
   check: boolean
+  /**
+   * Whether the move shed material — `isBlunder` in ./markets, judged against
+   * the position it was played from.
+   *
+   * Every other field here is legible from the SAN string alone, which is why
+   * settlement can work off a move list and never needs a board. This one is
+   * not: "Qd5" hangs the queen or wins a pawn depending entirely on what the
+   * other twenty pieces are doing, and no amount of string parsing recovers
+   * that. It has to be stamped on where the move is produced, by the one place
+   * that still has the board in hand.
+   *
+   * Optional because nothing stamps it yet. `undefined` is not "no": it is "we
+   * were never told", and `resolve` treats the two differently.
+   */
+  blunder?: boolean
+}
+
+/** How the game finished, once it has. */
+export interface Ending {
+  over: boolean
+  winner: 'w' | 'b' | 'draw' | null
 }
 
 export interface Settled {
   position: Position
   won: boolean
+  /** The stake came back untouched: nothing on the board ever answered it. */
+  voided?: boolean
   /** Cents returned to cash: 100 per share, or nothing. */
   payout: number
   /** Cents of profit or loss against what the position cost. */
@@ -38,8 +63,12 @@ export interface Settled {
 
 /** Which ply can first answer this claim. */
 export function settlesAtPly(claim: Claim, openedAtPly: number, depth: 1 | 2): number {
-  if (claim.kind === 'capture') return openedAtPly + 1
-  if (claim.kind === 'piece') return openedAtPly + depth
+  // The result is not answered by any ply — only by the game ending — so it
+  // gets a backstop far past anything the board will reach.
+  if (claim.kind === 'winner') return openedAtPly + 9999
+  // Both per-player markets are answered by that player's next move, which is
+  // one ply away when they are on turn and two when they are not.
+  if (claim.kind !== 'horizon') return openedAtPly + depth
   // A horizon bet can resolve early on a check; this is its backstop.
   return openedAtPly + (HORIZON_BUCKETS.at(-1)?.from ?? 11) - 1
 }
@@ -50,7 +79,7 @@ const stake = (p: Position) => (p.side === 'buy' ? p.avgPrice : 100 - p.avgPrice
  * Decide one position against the moves played since it was opened. Returns
  * null while the question is still open.
  */
-export function resolve(position: Position, moves: PlayedMove[]): Settled | null {
+export function resolve(position: Position, moves: PlayedMove[], ending?: Ending): Settled | null {
   const claim = position.claim
   const since = moves.filter((m) => m.ply > position.openedAtPly)
 
@@ -58,16 +87,43 @@ export function resolve(position: Position, moves: PlayedMove[]): Settled | null
   let reason = ''
   let atPly = position.settlesAtPly
 
-  if (claim.kind === 'capture') {
-    const move = since.find((m) => m.ply === position.openedAtPly + 1)
+  if (claim.kind === 'winner') {
+    if (!ending?.over || !ending.winner) return null
+    outcomeWon = ending.winner === claim.want
+    reason =
+      ending.winner === 'draw'
+        ? 'game drawn'
+        : `${ending.winner === 'w' ? 'White' : 'Black'} won`
+    atPly = moves.at(-1)?.ply ?? position.openedAtPly
+  } else if (claim.kind === 'capture') {
+    const move = since.find((m) => m.ply === position.settlesAtPly)
     if (!move) return null
-    outcomeWon = move.captured === claim.want
+    // The settling ply is this player's own move, so the colour guard only
+    // fires if the game deviated from what we priced.
+    outcomeWon = move.color === claim.color && move.captured === claim.want
     reason = `${move.san} ${move.captured ? 'captured' : 'did not capture'}`
+    atPly = move.ply
+  } else if (claim.kind === 'blunder') {
+    const move = since.find((m) => m.ply === position.settlesAtPly)
+    if (!move) return null
+    // Settles like the capture claim — that player's own next move — but on a
+    // fact the move list may not be carrying. Until the stream stamps
+    // `blunder`, an unstamped move settles clean. That is a real bias and it
+    // is deliberately the *boring* one: the base rate says clean is right
+    // about 96 times in 100, and being consistently wrong on the same side is
+    // something a reader can see and price around. Guessing from the SAN would
+    // be wrong at random, which is worse than being wrong on purpose.
+    const blundered = move.blunder === true
+    outcomeWon = move.color === claim.color && blundered === claim.want
+    reason =
+      move.blunder === undefined
+        ? `${move.san} — no material read on this move, settled as clean`
+        : `${move.san} ${blundered ? 'shed material' : 'kept material'}`
     atPly = move.ply
   } else if (claim.kind === 'piece') {
     const move = since.find((m) => m.ply === position.settlesAtPly)
     if (!move) return null
-    outcomeWon = move.piece === claim.want
+    outcomeWon = move.color === claim.color && move.piece === claim.want
     reason = `${move.san} moved the ${PIECE_WORD[move.piece] ?? move.piece}`
     atPly = move.ply
   } else {
@@ -104,16 +160,60 @@ export interface SettlementRound {
   settled: Settled[]
 }
 
-/** Resolve everything the board can now answer, and bank the proceeds. */
-export function settleAll(portfolio: Portfolio, moves: PlayedMove[]): SettlementRound {
+/**
+ * Resolve everything this game can now answer, and bank the proceeds.
+ *
+ * `gameId` is not bookkeeping: a bet placed from the index carries the same
+ * outcome id as the same bet on any other game, so without it the first game
+ * you opened would settle a wager written on a board it has never seen.
+ */
+export function settleAll(
+  portfolio: Portfolio,
+  moves: PlayedMove[],
+  ending: Ending | undefined,
+  gameId: string,
+): SettlementRound {
   const settled: Settled[] = []
   const open: Position[] = []
   for (const position of portfolio.positions) {
-    const result = resolve(position, moves)
+    const result = position.gameId === gameId ? resolve(position, moves, ending) : null
     if (result) settled.push(result)
     else open.push(position)
   }
   if (settled.length === 0) return { portfolio, settled }
   const proceeds = settled.reduce((a, s) => a + s.payout, 0)
   return { portfolio: { cash: portfolio.cash + proceeds, positions: open }, settled }
+}
+
+/**
+ * Hand back the premium on everything this game can no longer answer.
+ *
+ * "Does White capture on move 34" is a question a finished game never reaches.
+ * Left alone those positions sit open for the rest of the session holding cash
+ * against a board that has stopped moving, and the end-of-game summary quietly
+ * omits them — so the one screen that claims to say what the game cost you
+ * would be wrong. A void is not a loss and not a win: the stake returns and the
+ * P&L is zero, which is what an exchange does with an unresolvable market.
+ */
+export function voidOpen(portfolio: Portfolio, gameId: string): SettlementRound {
+  const settled: Settled[] = []
+  const open: Position[] = []
+  for (const position of portfolio.positions) {
+    if (position.gameId !== gameId) {
+      open.push(position)
+      continue
+    }
+    settled.push({
+      position,
+      won: false,
+      voided: true,
+      payout: stake(position),
+      pnl: 0,
+      reason: 'game ended before this could settle',
+      atPly: position.openedAtPly,
+    })
+  }
+  if (settled.length === 0) return { portfolio, settled }
+  const refund = settled.reduce((a, s) => a + s.payout, 0)
+  return { portfolio: { cash: portfolio.cash + refund, positions: open }, settled }
 }

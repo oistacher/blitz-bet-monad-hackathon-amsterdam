@@ -1,6 +1,6 @@
-import { unrealised, type Portfolio } from '../lib/portfolio'
+import { signedMoney as money, unrealised, type Portfolio } from '../lib/portfolio'
 import type { Settled } from '../lib/settlement'
-import type { Pricing } from '../hooks/usePricing'
+import { allOutcomes, type Pricing } from '../hooks/usePricing'
 
 export interface PositionsProps {
   portfolio: Portfolio
@@ -8,8 +8,6 @@ export interface PositionsProps {
   settled: Settled[]
   ply: number
 }
-
-const money = (cents: number) => `${cents >= 0 ? '+' : '−'}$${Math.abs(cents / 100).toFixed(2)}`
 
 /**
  * Open positions marked against the model, plus the settlement tape.
@@ -21,7 +19,7 @@ const money = (cents: number) => `${cents >= 0 ? '+' : '−'}$${Math.abs(cents /
 export function Positions({ portfolio, pricing, settled, ply }: PositionsProps) {
   if (portfolio.positions.length === 0 && settled.length === 0) return null
 
-  const all = [...pricing.capture, ...pricing.piece, ...pricing.horizon]
+  const all = allOutcomes(pricing)
   const open = portfolio.positions.reduce((sum, p) => {
     const fair = all.find((o) => o.id === p.outcomeId)?.fair
     return fair === undefined ? sum : sum + unrealised(p, fair)
@@ -51,7 +49,7 @@ export function Positions({ portfolio, pricing, settled, ply }: PositionsProps) 
               <span className="position__size">{p.shares}</span>
               <span className="position__price">@{p.avgPrice.toFixed(1)}¢</span>
               <span className="position__when">
-                {inPlies <= 0 ? 'settling' : `${inPlies}p`}
+                {p.claim.kind === 'winner' ? 'at end' : inPlies <= 0 ? 'settling' : `${inPlies}p`}
               </span>
               <span
                 className={`position__pnl position__pnl--${pnl === null ? 'flat' : pnl >= 0 ? 'up' : 'down'}`}
@@ -74,15 +72,23 @@ export function Positions({ portfolio, pricing, settled, ply }: PositionsProps) 
           <ul className="positions__list">
             {settled.map((s, i) => (
               <li key={`${s.position.outcomeId}-${s.atPly}-${i}`} className="settled">
-                <span className={`settled__mark settled__mark--${s.won ? 'won' : 'lost'}`}>
-                  {s.won ? '✓' : '✗'}
+                <span
+                  className={`settled__mark settled__mark--${
+                    s.voided ? 'void' : s.won ? 'won' : 'lost'
+                  }`}
+                >
+                  {s.voided ? '·' : s.won ? '✓' : '✗'}
                 </span>
                 <span className="settled__label">
                   {s.position.side} {s.position.label}
                 </span>
                 <span className="settled__reason">{s.reason}</span>
-                <span className={`position__pnl position__pnl--${s.pnl >= 0 ? 'up' : 'down'}`}>
-                  {money(s.pnl)}
+                <span
+                  className={`position__pnl position__pnl--${
+                    s.voided ? 'flat' : s.pnl >= 0 ? 'up' : 'down'
+                  }`}
+                >
+                  {s.voided ? 'void' : money(s.pnl)}
                 </span>
               </li>
             ))}

@@ -5,8 +5,3 @@ dist/
 .DS_Store
 .env
 .env.local
-contracts/out/
-contracts/cache/
-contracts/broadcast/
-contracts/lib/
-backend/__pycache__/

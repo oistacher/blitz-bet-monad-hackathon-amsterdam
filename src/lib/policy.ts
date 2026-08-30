@@ -44,6 +44,14 @@ export interface ScoredMove {
   move: Move
   score: number
   prob: number
+  /**
+   * The safety probe's two readings, carried out of the policy because scoring
+   * has already paid for them. The blunder market is a threshold on `shed` and
+   * a reweighting by `penalty`; recomputing either would mean playing and
+   * unplaying every legal move a second time.
+   */
+  shed: number
+  penalty: number
 }
 
 export interface PolicyContext {
@@ -54,36 +62,64 @@ export interface PolicyContext {
   fast?: boolean
 }
 
+/** Two readings of the same safety probe. See `exposure`. */
+export interface Exposure {
+  /** What the policy subtracts from the move's score, in pawns. */
+  penalty: number
+  /** The same probe read as plain material, in pawns. */
+  shed: number
+}
+
+const SAFE: Exposure = { penalty: 0, shed: 0 }
+
 /**
  * How much material the moved piece is likely to shed by landing on `to`.
- * Returned as a positive penalty in pawns.
+ *
+ * The two numbers are deliberately not the same figure. `penalty` carries the
+ * policy's own weights — a piece left hanging deters a human more than its
+ * face value, a losing trade rather less — and those weights were tuned to
+ * shape the softmax, not to answer "how much did this move drop". `shed` is
+ * the raw material, which is what a market quoting blunders has to threshold
+ * against; scaling it would make the threshold meaningless.
+ *
+ * `shed` is *gross*: it ignores whatever the move captured on the way in. A
+ * caller that cares about sacrifices has to net the capture off itself. The
+ * penalty is left exactly as it was — the exact path has never netted the
+ * capture, and changing it now would move every price in the capture and piece
+ * books for a reason that has nothing to do with them.
  */
-function exposurePenalty(chess: Chess, move: Move, them: 'w' | 'b', me: 'w' | 'b', fast: boolean): number {
-  if (move.piece === 'k') return 0 // the king can never legally move to an attacked square
+export function exposure(chess: Chess, move: Move, them: 'w' | 'b', me: 'w' | 'b', fast: boolean): Exposure {
+  if (move.piece === 'k') return SAFE // the king can never legally move to an attacked square
 
   if (fast) {
     // Judged from the position *before* the move. Blind to discovered attacks
     // and to defenders that only appear once the piece has left, but this runs
     // inside the rollout's inner loop where correctness is bought with speed.
-    if (!chess.isAttacked(move.to as Square, them)) return 0
+    if (!chess.isAttacked(move.to as Square, them)) return SAFE
     // `attackers` counts the mover itself, which is about to vacate `from`.
     const defenders = chess.attackers(move.to as Square, me).filter((sq) => sq !== move.from).length
     const value = VALUE[move.piece] - (move.captured ? VALUE[move.captured] : 0)
-    return defenders === 0 ? 1.15 * Math.max(0, value) : 0.42 * Math.max(0, value - 1)
+    return defenders === 0
+      ? { penalty: 1.15 * Math.max(0, value), shed: VALUE[move.piece] }
+      // Nothing here knows what would recapture, so a pawn is assumed — the
+      // cheapest thing that could, and therefore the most it can cost.
+      : { penalty: 0.42 * Math.max(0, value - 1), shed: Math.max(0, VALUE[move.piece] - 1) }
   }
 
   chess.move({ from: move.from, to: move.to, promotion: move.promotion })
   try {
-    if (!chess.isAttacked(move.to as Square, them)) return 0
+    if (!chess.isAttacked(move.to as Square, them)) return SAFE
     const defenders = chess.attackers(move.to as Square, me)
-    if (defenders.length === 0) return 1.15 * VALUE[move.piece]
+    if (defenders.length === 0) return { penalty: 1.15 * VALUE[move.piece], shed: VALUE[move.piece] }
     let cheapest = 99
     for (const sq of chess.attackers(move.to as Square, them)) {
       const p = chess.get(sq as Square)
       if (p) cheapest = Math.min(cheapest, VALUE[p.type])
     }
-    // Losing a trade still costs, just less than dropping a piece outright.
-    return 0.42 * Math.max(0, VALUE[move.piece] - cheapest)
+    // Losing a trade still costs, just less than dropping a piece outright —
+    // the piece goes, the cheapest attacker comes back.
+    const traded = Math.max(0, VALUE[move.piece] - cheapest)
+    return { penalty: 0.42 * traded, shed: traded }
   } finally {
     chess.undo()
   }
@@ -93,8 +129,12 @@ function exposurePenalty(chess: Chess, move: Move, them: 'w' | 'b', me: 'w' | 'b
  * Score a single move. Each term is one line of chess intuition; the weights
  * are tuned so that in a quiet middlegame the top move takes ~20-35% of the
  * mass, which is roughly how predictable club-to-master play actually is.
+ *
+ * Returns the safety probe's material reading alongside the score. It is the
+ * one term here that costs a board mutation, so anything downstream that wants
+ * it gets it from this call rather than paying for the probe twice.
  */
-export function scoreMove(chess: Chess, move: Move, ctx: PolicyContext): number {
+export function scoreMove(chess: Chess, move: Move, ctx: PolicyContext): { score: number; risk: Exposure } {
   const me = move.color
   const them = me === 'w' ? 'b' : 'w'
   let s = 0
@@ -118,7 +158,8 @@ export function scoreMove(chess: Chess, move: Move, ctx: PolicyContext): number 
     s += ctx.ply < 24 ? 1.2 : 0.3
   }
 
-  s -= exposurePenalty(chess, move, them, me, ctx.fast === true)
+  const risk = exposure(chess, move, them, me, ctx.fast === true)
+  s -= risk.penalty
 
   // Activity: pieces drift toward the middle, pawns drift forward.
   if (move.piece === 'p') {
@@ -147,21 +188,30 @@ export function scoreMove(chess: Chess, move: Move, ctx: PolicyContext): number 
     if (move.piece === 'r') s -= 0.3
   }
 
-  return s
+  return { score: s, risk }
 }
 
 /** Numerically stable softmax over move scores. */
 export function policy(chess: Chess, ctx: PolicyContext, temperature = TEMPERATURE): ScoredMove[] {
   const moves = chess.moves({ verbose: true }) as Move[]
   if (moves.length === 0) return []
-  if (moves.length === 1) return [{ move: moves[0], score: 0, prob: 1 }]
+  if (moves.length === 1) {
+    // A forced move needs no scoring — but it still needs its material read.
+    // Being obliged to hang a piece is every bit as expensive as choosing to,
+    // and a market that quoted zero here would be wrong exactly when the
+    // position is at its most brutal.
+    const only = moves[0]
+    const them = only.color === 'w' ? 'b' : 'w'
+    const risk = exposure(chess, only, them, only.color, ctx.fast === true)
+    return [{ move: only, score: 0, prob: 1, shed: risk.shed, penalty: risk.penalty }]
+  }
 
   const scored: ScoredMove[] = new Array(moves.length)
   let max = -Infinity
   for (let i = 0; i < moves.length; i += 1) {
-    const score = scoreMove(chess, moves[i], ctx)
+    const { score, risk } = scoreMove(chess, moves[i], ctx)
     if (score > max) max = score
-    scored[i] = { move: moves[i], score, prob: 0 }
+    scored[i] = { move: moves[i], score, prob: 0, shed: risk.shed, penalty: risk.penalty }
   }
   let total = 0
   for (const m of scored) {

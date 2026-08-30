@@ -13,5 +13,13 @@ export default defineConfig({
       '/api': { target: API, changeOrigin: true, ws: false },
     },
   },
-  build: { outDir: 'dist', sourcemap: true },
+  build: {
+    outDir: 'dist',
+    sourcemap: true,
+    // The default target lets the minifier decide a -webkit- prefix alone is
+    // enough for backdrop-filter and drop the standard property. Chromium
+    // takes the unprefixed one and ignores the prefixed one, so the header
+    // silently lost its frost. Pinning a modern target keeps both.
+    cssTarget: 'chrome120',
+  },
 })
